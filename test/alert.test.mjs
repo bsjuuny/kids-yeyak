@@ -75,3 +75,46 @@ test('조건이 비면 아무것도 안 보냄', async () => {
   const r = await runAlerts('new', async () => { throw new Error('보내면 안 됨'); }, { programs: [P()], rules: [], statePath: tmp() });
   assert.equal(r.sent, 0);
 });
+
+test('문화행사는 접수 알림 대상이 아니다', () => {
+  assert.ok(!matches(P({ src: 'culture', st: '안내중', rcptFrom: '', rcptTo: '' }), rules[0]));
+});
+
+test('긴 알림은 여러 통으로 나누고, 못 보낸 것은 보냄으로 기록하지 않는다', async () => {
+  const many = Array.from({ length: 400 }, (_, i) => P({ id: `A${i}`, t: `원어민 영어 놀이 ${'가'.repeat(60)} ${i}` }));
+  const sent = [];
+  const statePath = tmp();
+  fs.writeFileSync(statePath, JSON.stringify({ matched: {}, eve: {}, soon: {} }));
+  await runAlerts('new', async (t) => { sent.push(t); }, { now: T('2026-12-01T09:00'), programs: many, rules, statePath });
+  assert.equal(sent.length, 4);
+  assert.ok(sent.every((t) => t.length <= 4096));
+  assert.match(sent[3], /다음 확인 때/);
+  const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  const marked = Object.keys(state.matched).length;
+  assert.ok(marked > 0 && marked < 400);
+  // 다음 확인 때 남은 것만 다시 보낸다
+  const again = [];
+  await runAlerts('new', async (t) => { again.push(t); }, { now: T('2026-12-01T12:40'), programs: many, rules, statePath });
+  assert.ok(again.length >= 1);
+  assert.match(again[0], new RegExp(`새로 맞는 프로그램 ${400 - marked}개`));
+});
+
+test('출처 조건(src)', () => {
+  assert.ok(matches(P({ src: 'gwanak', gu: '관악구' }), { src: ['gwanak'] }));
+  assert.ok(!matches(P(), { src: ['gwanak'] }));
+  assert.ok(matches(P({ src: undefined }), { src: ['yeyak'] }));
+});
+
+test('나눠 보내다 실패하면 성공한 통의 항목만 기록하고, 다음엔 나머지만 보낸다', async () => {
+  const many = Array.from({ length: 200 }, (_, i) => P({ id: `B${i}`, t: `원어민 영어 놀이 ${'나'.repeat(60)} ${i}` }));
+  const statePath = tmp();
+  fs.writeFileSync(statePath, JSON.stringify({ matched: {}, eve: {}, soon: {} }));
+  let calls = 0;
+  await assert.rejects(runAlerts('new', async () => { if (++calls === 2) throw new Error('telegram down'); }, { now: T('2026-12-01T09:00'), programs: many, rules, statePath }));
+  const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  const marked = Object.keys(state.matched).length;
+  assert.ok(marked > 0 && marked < 200); // 첫 통만 기록
+  const again = [];
+  await runAlerts('new', async (t) => { again.push(t); }, { now: T('2026-12-01T12:40'), programs: many, rules, statePath });
+  assert.match(again[0], new RegExp(`새로 맞는 프로그램 ${200 - marked}개`));
+});

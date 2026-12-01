@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fetchKidsCafePrograms, toKiumProgram } from './kium.mjs';
 import { kindsOf } from './kinds.mjs';
+import { fetchGwanak, BASE as GWANAK_BASE } from './gwanak.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : ''; };
@@ -263,6 +264,176 @@ function toProgram(r) {
   };
 }
 
+// ---------- 서울시 문화행사 정보(culturalEventInfo, OA-15486) ----------
+// 공연·전시·체험 안내. 접수 시각·남은 자리는 없고 예매는 각 기관·티켓 사이트로 간다 → "공연·행사"(src: 'culture')로 따로 보여 준다.
+// 등록 최신순이라 오래전에 등록된 긴 전시(예: 2024 등록, 2029 종료)도 있어 끝까지 다 받는다(약 20번 요청).
+async function fetchCulture(key) {
+  const rows = [];
+  let total = Infinity;
+  for (let s = 1; s <= total && s <= 40000; s += 1000) {
+    const url = `http://openapi.seoul.go.kr:8088/${encodeURIComponent(key)}/json/culturalEventInfo/${s}/${s + 999}/`;
+    let j;
+    for (let a = 1; a <= 3; a++) {
+      try {
+        const r = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { 'User-Agent': 'kids-yeyak' } });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        j = await r.json();
+        break;
+      } catch (e) {
+        if (a === 3) throw new Error(`서울 문화행사 ${s}번부터 받기 실패: ${e.message}`);
+        await new Promise((res) => setTimeout(res, 2000 * a));
+      }
+    }
+    const body = j.culturalEventInfo;
+    if (!body) throw new Error(`서울 문화행사 응답 오류: ${j.RESULT?.CODE ?? '?'} ${j.RESULT?.MESSAGE ?? ''}`);
+    total = body.list_total_count;
+    rows.push(...(body.row ?? []));
+    if ((body.row ?? []).length < 1000) break;
+  }
+  if (Number.isFinite(total) && rows.length < total - 5) throw new Error(`문화행사 받은 건수 ${rows.length} < 전체 ${total}`);
+  // 이미 끝난 행사는 원본에도 남기지 않는다(전체 2만 건 중 남는 건 200건 남짓)
+  return rows.filter((r) => String(r.END_DATE ?? '').slice(0, 10) >= TODAY);
+}
+
+// 문화행사의 대상 칸은 "N세 이상 관람가"처럼 '들어갈 수 있는 나이'인 경우가 많다(독주회·재즈 공연 등).
+// 아이를 위한 행사인지는 테마·제목·대상의 아이 낱말로만 보고, 나이 하한 문구는 지운 뒤 판단한다(12-01 오탐 검토).
+const CULTURE_FESTIVAL = (r) => /^축제-(?:관광\/체육|자연\/경관|시민화합)$/.test(r.CODENAME ?? ''); // 12-01: 한국춤 페스티벌(전통/역사) 오탐
+const AGE_FLOOR = /(?:만\s*)?\d{1,2}\s*(?:세|개월)\s*(?:\([^)]*\)\s*)?(?:이상|부터)[^,]*|(?:초등학생|초등학교(?:\s*\d\s*학년)?|초등|취학\s*아동|중학생|고등학생|청소년)\s*(?:\([^)]*\)\s*)?(?:이상|부터)[^,]*|\(\s*\d{4}\s*년생[^)]*\)/g;
+const KID_DENIED = /(?:미취학|아동|어린이|유아|영유아)[^,]{0,8}(?:입장|관람|참여)?\s*(?:불가|제한|금지)/;
+// 설명이 가족·아이 대상을 분명히 말할 때(12-01: "온 가족이 함께 즐기는" 크리스마스 콘서트가 빠졌었음)
+const CULTURE_KID_DESC = /온\s*가족|가족\s*(?:모두|함께|단위)|아이와\s*함께|아이들과|어린이와\s*(?:가족|함께)|자녀와\s*함께/;
+// 공연 제목에만 자주 쓰는 아이 낱말(공공예약 판별엔 너무 넓어서 문화행사에만)
+const CULTURE_KID_TITLE = /아이(?:와|랑|들|\s*함께)|(?<!운)동화|그림책|인형극/;
+const GROUP_ONLY = /단체|학급|동아리|특수학급/;
+const isoDay = (s) => { const d = String(s ?? '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d ? d : ''; };
+// 날짜가 형식에 맞고 시작 ≤ 끝인지(형식이 바뀌거나 이상한 행을 걸러 개수를 기록한다)
+const cultureDatesOk = (r) => { const a = isoDay(r.STRTDATE), b = isoDay(r.END_DATE); return !!a && !!b && a <= b; };
+function toCulture(r) {
+  if (!cultureDatesOk(r)) return null;
+  const title = clean(r.TITLE);
+  const tgt = clean(r.USE_TRGT);
+  const tgtN = dropNeg(tgt);
+  const desc = clean(`${r.PROGRAM ?? ''} ${r.ETC_DESC ?? ''}`);
+  const theme = r.THEMECODE ?? '';
+  if (/어르신/.test(theme)) return null;
+  const kidTheme = /어린이|가족/.test(theme);
+  const titleS = stripPlaces(title);
+  const tgtKid = stripPlaces(tgtN.replace(AGE_FLOOR, ' '));
+  // 나이 하한이 5세 이하(36·48개월, 3·4세 이상)면 아이도 보라고 만든 공연으로 본다
+  const floor = ageRange(tgtN);
+  const youngFloor = floor.src === 'num' && floor.min <= 5 && /이상|부터/.test(tgtN);
+  // "성인, 청소년"·"어린이 청소년 성인" 처럼 어른까지 나열한 대상은 연령 제한이 없다는 뜻 — 테마·제목에 아이 낱말이 있을 때만
+  const listsAdults = /성인|일반/.test(tgtN);
+  const why = kidTheme ? 'theme'
+    : KID_STRICT.test(titleS) || CULTURE_KID_TITLE.test(titleS) ? 'title'
+      : CULTURE_KID_DESC.test(desc) ? 'desc'
+      : youngFloor ? 'tgt'
+        : KID_STRICT.test(tgtKid) && !listsAdults ? 'tgt'
+          // 대상 제한 없는 것은 축제만(교육·전시·공연의 "누구나"는 대부분 어른 강좌·갤러리·공연: 서울시민대학 등)
+          : /누구나|제한\s*없|전\s*연령|모든\s*연령/.test(tgt) && CULTURE_FESTIVAL(r) && !ADULT_ONLY.test(`${tgtN} ${title}`) && !NOT_FOR_KIDS.test(title) ? 'open' : '';
+  if (!why) return null;
+  if (!kidTheme && KID_DENIED.test(`${tgt} ${desc}`)) return null; // "미취학 아동 입장 불가" = 어른 대상
+  if (GROUP_ONLY.test(tgt) && !/가족|개인/.test(tgt)) return null; // 학교·학급 단체 전용은 가족이 신청 못 함
+  if (ADULT_ONLY.test(tgtN) && !KID_STRICT.test(stripPlaces(tgtN)) && !kidTheme) return null;
+  if ((ADULT_EXPLICIT.test(title) || ADULT_EXPLICIT.test(tgtN) || ADULT_EXPLICIT.test(desc)) && !KID_CORE.test(stripPlaces(`${title} ${tgtN}`))) return null;
+  const useTo = isoDay(r.END_DATE);
+  if (useTo < TODAY) return null;
+  const age = ageRange(`${tgtN} ${title}`);
+  if (age.src === 'num' && age.min >= 19) return null;
+  const sum = clean(r.PROGRAM || r.ETC_DESC);
+  const code = String(r.HMPG_ADDR ?? '').match(/cultcode=(\d+)/)?.[1];
+  const fee = clean(r.USE_FEE);
+  const lat = +r.LAT || null, lng = +r.LOT || null;
+  return {
+    id: code ? `C${code}` : `C${[title, r.STRTDATE, r.PLACE].join('|').replace(/\s/g, '').slice(0, 60)}`,
+    t: title,
+    cat: '공연·행사', sub: r.CODENAME || '기타',
+    st: '안내중',
+    pay: fee || (r.IS_FREE === '무료' ? '무료' : '유료(안내 확인)'), free: r.IS_FREE === '무료',
+    place: clean(r.PLACE), gu: r.GUNAME || '기타',
+    tgt, aMin: age.min, aMax: age.max, aSrc: age.src,
+    family: /가족|부모|동반|보호자|양육자|아이와|엄마|아빠/.test(`${title} ${tgt}`),
+    lang: LANG.test(title) || undefined,
+    io: indoorOutdoor(`${r.CODENAME} ${r.PLACE} ${title}`),
+    // 예매·신청은 기관 링크, 없으면 서울문화포털 안내 화면
+    url: safeUrl(r.ORG_LINK) || safeUrl(r.HMPG_ADDR), img: safeUrl(r.MAIN_IMG),
+    days: weekdays(title),
+    // 좌표가 서울 범위를 벗어나면(위경도 뒤바뀜 등) 버린다
+    lat: lat > 37 && lat < 38 ? lat : null, lng: lng > 126 && lng < 128 ? lng : null,
+    useFrom: isoDay(r.STRTDATE), useTo,
+    rcptFrom: '', rcptTo: '',
+    time: clean(r.PRO_TIME).slice(0, 60), tel: clean(r.INQUIRY),
+    sum: sum.length > 160 ? sum.slice(0, 160).trim() + '…' : sum,
+    open: why === 'open' || undefined,
+    src: 'culture',
+  };
+}
+
+// ---------- 관악구육아종합지원센터 교육행사(gwanak.mjs) ----------
+// 어린이집 원장·교사 대상 연수, 현장학습 차량, 장난감 배달·월령 단계별 대여는 가족이 신청할 프로그램이 아니라 뺀다.
+const GWANAK_NOT_FAMILY = /원장|교직원|보육\s*교사|교사\s*(?:연수|교육)|어린이집\s*(?:대상|안전|평가|컨설팅)|현장학습|차량|장난감\s*배달|\d\s*단계\s*\(|대강당|대여|대관/;
+const kstMs = (s) => Date.parse(String(s).replace(' ', 'T') + ':00+09:00');
+function gwanakStatus(r, now = Date.now()) {
+  const d = r.detail ?? {};
+  const from = d.rcptFrom ? kstMs(d.rcptFrom) : NaN, to = d.rcptTo ? kstMs(d.rcptTo) : NaN;
+  // 목록이 마감·종료·행사중이라고 하면 캐시된 접수 시각보다 그것을 믿는다(12-01 Codex 리뷰)
+  if (/마감|완료/.test(r.st)) return to > now ? '예약마감' : '접수종료';
+  if (/종료|행사중/.test(r.st)) return '접수종료';
+  if (from > now) return '접수예정';
+  // 마감 여부는 매번 새로 읽는 목록 상태로만(상세는 12시간까지 묵힌 것이라)
+  if (to > now) return /마감|완료/.test(r.st) ? '예약마감' : '접수중';
+  if (to <= now) return '접수종료';
+  return /접수중/.test(r.st) ? '접수중' : /마감|완료/.test(r.st) ? '예약마감' : /행사/.test(r.st) ? '접수종료' : '안내중';
+}
+function toGwanak(r, now = Date.now()) {
+  const title = clean(r.title);
+  if (!title || GWANAK_NOT_FAMILY.test(title)) return null;
+  const d = r.detail ?? {};
+  const useTo = isoDay(r.to) || isoDay(r.from);
+  if (!useTo || useTo < TODAY) return null;
+  const text = clean(d.text);
+  // 나이는 제목에서 먼저, 없으면 상세 설명("대상: A팀 13~19개월")
+  let age = ageRange(title);
+  if (age.src !== 'num') { const a2 = ageRange(text); if (a2.src === 'num' || !age.src) age = a2; }
+  const fee = clean(d.fee);
+  return {
+    id: `G${r.ri}`,
+    t: title,
+    cat: '육아종합지원센터', sub: title.match(/^\[([^\]]+)\]/)?.[1] || '교육행사',
+    st: gwanakStatus(r, now),
+    pay: fee || '안내 확인', free: /^무료/.test(fee),
+    place: clean(d.place) || '관악구육아종합지원센터', gu: '관악구',
+    tgt: (text.match(/대\s*상\s*:?\s*([^*]{2,60})/)?.[1] ?? '').trim(),
+    aMin: age.min, aMax: age.max, aSrc: age.src,
+    family: true, // 육아종합지원센터 프로그램은 보호자와 함께(부모-자녀·가족 참여)
+    lang: LANG.test(title) || undefined,
+    io: indoorOutdoor(`${d.place ?? ''} ${title}`) || '실내',
+    url: `${GWANAK_BASE}reservationChildcareView.do?riIdx=${r.ri}`,
+    // 사진·설명 글은 공공누리 표시가 없는 저작물이라 싣지 않는다(관악구 저작권정책, 12-01) — 사실 정보와 원래 페이지 링크만
+    img: '',
+    days: weekdays(title),
+    // 관악가족행복센터(남부순환로 1491) — 공공예약 같은 주소 좌표
+    lat: 37.48245, lng: 126.91644,
+    useFrom: isoDay(r.from) || useTo, useTo,
+    rcptFrom: d.rcptFrom ?? '', rcptTo: d.rcptTo ?? '',
+    time: '', tel: clean(d.tel),
+    capacity: d.capacity ?? undefined, applied: d.applied ?? undefined,
+    method: clean(d.method) || undefined,
+    sum: '',
+    src: 'gwanak',
+  };
+}
+
+// 출처가 다른 두 항목이 같은 행사인지: 앞의 [기관]·(요일) 꼬리표와 기호·띄어쓰기를 지운 제목이 같거나 한쪽이 다른 쪽을 품고,
+// 같은 구이며 기간이 겹칠 때(12-01: 개도치 판화 공방, 과학교양 진로북토크 — 공공예약과 문화행사에 둘 다 있었음)
+const normTitle = (s) => String(s).replace(/^(?:\s*[\[(【<][^\])】>]*[\])】>])+/, '').replace(/[^가-힣A-Za-z0-9]/g, '').toLowerCase();
+function sameEvent(a, b) {
+  if ((a.src ?? 'yeyak') === (b.src ?? 'yeyak') || a.gu !== b.gu) return false;
+  const x = normTitle(a.t), y = normTitle(b.t);
+  if (x.length < 6 || y.length < 6 || !(x === y || x.includes(y) || y.includes(x))) return false;
+  return !(a.useTo && b.useFrom && a.useTo < b.useFrom) && !(b.useTo && a.useFrom && b.useTo < a.useFrom);
+}
+
 // ---------- 변화 기록: 서울시가 이 자료를 언제 갱신하는지 알아보려고 ----------
 // 지난 수집과 비교해 상태가 바뀐 건수·새로 생긴·없어진 건수를 data/update-log.jsonl 에 한 줄씩 남긴다.
 function logChanges(rows) {
@@ -285,21 +456,21 @@ function logChanges(rows) {
 }
 
 // ---------- 실행 ----------
-export { ageRange, indoorOutdoor, toProgram, clean, weekdays, safeUrl };
+export { ageRange, indoorOutdoor, toProgram, toCulture, toGwanak, gwanakStatus, sameEvent, clean, weekdays, safeUrl };
 async function main() {
   const offline = arg('offline');
-  let rows;
+  let rows, key = '';
   if (offline) rows = JSON.parse(fs.readFileSync(path.resolve(root, offline), 'utf8'));
   else {
-    const key = await getKey();
+    key = await getKey();
     if (!key) { console.error('[kids-yeyak] SEOUL_OPEN_DATA_KEY 가 없음 (환경변수나 금고에 넣어 주세요)'); process.exit(1); }
     rows = await fetchAll(key);
     fs.mkdirSync(path.join(root, 'data', 'raw'), { recursive: true });
     fs.writeFileSync(path.join(root, 'data', 'raw', `${TODAY}.json`), JSON.stringify(rows));
     // 원본은 14일치만
     for (const f of fs.readdirSync(path.join(root, 'data', 'raw'))) {
-      const d = f.replace(/^kium-/, '').slice(0, 10);
-      if (/^(kium-)?\d{4}-\d{2}-\d{2}\.json$/.test(f) && d < new Date(Date.now() + 9 * 3600000 - 14 * 86400000).toISOString().slice(0, 10)) fs.rmSync(path.join(root, 'data', 'raw', f));
+      const d = f.replace(/^(kium|culture|gwanak)-/, '').slice(0, 10);
+      if (/^((kium|culture|gwanak)-)?\d{4}-\d{2}-\d{2}\.json$/.test(f) && d < new Date(Date.now() + 9 * 3600000 - 14 * 86400000).toISOString().slice(0, 10)) fs.rmSync(path.join(root, 'data', 'raw', f));
     }
     logChanges(rows);
   }
@@ -342,6 +513,68 @@ async function main() {
     sources.kium = { at: prevOut?.sources?.kium?.at ?? prevOut?.updatedAt ?? '', stale: true };
   }
   programs.push(...kium);
+
+  // 서울시 문화행사(공연·행사). 실패해도 전체는 계속, 지난번 것을 쓴다.
+  const cultureRaw = path.join(root, 'data', 'raw', `culture-${rawDay}.json`);
+  let culture = [];
+  sources.culture = { at: nowStr };
+  try {
+    let cRows;
+    if (offline) {
+      if (!fs.existsSync(cultureRaw)) throw new Error(`오프라인인데 ${path.basename(cultureRaw)} 없음`);
+      cRows = JSON.parse(fs.readFileSync(cultureRaw, 'utf8'));
+      sources.culture.at = kstStr(fs.statSync(cultureRaw).mtimeMs);
+    } else if (fs.existsSync(cultureRaw)) {
+      // 문화행사는 전체를 훑느라 약 20번 요청 → 하루 한 번만 받고, 같은 날 다음 수집은 오늘 받은 원본을 쓴다
+      cRows = JSON.parse(fs.readFileSync(cultureRaw, 'utf8'));
+      sources.culture.at = kstStr(fs.statSync(cultureRaw).mtimeMs);
+    } else {
+      cRows = await fetchCulture(key);
+      fs.writeFileSync(cultureRaw, JSON.stringify(cRows));
+    }
+    const bad = cRows.filter((r) => !cultureDatesOk(r)).length;
+    const cs = new Set();
+    culture = cRows.map(toCulture).filter((p) => p && !cs.has(p.id) && cs.add(p.id));
+    if (!culture.length) throw new Error('아이·가족 행사 0건 — 응답이 이상할 수 있음');
+    if (bad) sources.culture.bad = bad;
+    console.log(`  문화행사: 안 끝난 ${cRows.length}건 중 아이·가족 ${culture.length}개${bad ? ` (날짜 이상 ${bad}건 뺌)` : ''}`);
+  } catch (e) {
+    console.error(`[kids-yeyak] 서울 문화행사 수집 실패: ${e.message} — 지난번 것을 씀`);
+    culture = (prevOut?.programs ?? []).filter((p) => p.src === 'culture' && p.useTo >= TODAY);
+    sources.culture = { at: prevOut?.sources?.culture?.at ?? '', stale: true };
+  }
+  // 관악구육아종합지원센터 교육행사. 실패해도 전체는 계속, 지난번 것을 쓴다.
+  const gwanakRaw = path.join(root, 'data', 'raw', `gwanak-${rawDay}.json`);
+  let gwanak = [];
+  sources.gwanak = { at: nowStr };
+  try {
+    let gRows;
+    if (offline) {
+      if (!fs.existsSync(gwanakRaw)) throw new Error(`오프라인인데 ${path.basename(gwanakRaw)} 없음`);
+      gRows = JSON.parse(fs.readFileSync(gwanakRaw, 'utf8'));
+      sources.gwanak.at = kstStr(fs.statSync(gwanakRaw).mtimeMs);
+    } else {
+      const r = await fetchGwanak({ today: TODAY, cachePath: path.join(root, 'data', 'gwanak-detail.json') });
+      gRows = r.rows;
+      fs.writeFileSync(gwanakRaw, JSON.stringify(gRows));
+      console.log(`  관악구육아종합지원센터 요청 ${r.requests}번 (진행·예정 ${gRows.length}건)`);
+    }
+    const gs = new Set();
+    gwanak = gRows.map((r) => toGwanak(r)).filter((p) => p && !gs.has(p.id) && gs.add(p.id));
+    console.log(`  관악구육아종합지원센터 프로그램 ${gwanak.length}개`);
+  } catch (e) {
+    console.error(`[kids-yeyak] 관악구육아종합지원센터 수집 실패: ${e.message} — 지난번 것을 씀`);
+    gwanak = (prevOut?.programs ?? []).filter((p) => p.src === 'gwanak' && p.useTo >= TODAY);
+    sources.gwanak = { at: prevOut?.sources?.gwanak?.at ?? '', stale: true };
+  }
+  programs.push(...gwanak);
+
+  // 출처가 다른 같은 행사(공공예약에도 있는 문화행사)는 예약 쪽만 남긴다 — 접수 시각·예약 링크가 있는 쪽이 쓸모 있다.
+  // 같은 출처 안의 같은 제목(키움의 시간대별 회차 등)은 건드리지 않는다.
+  const before = culture.length;
+  culture = culture.filter((c) => !programs.some((p) => sameEvent(p, c)));
+  if (before > culture.length) console.log(`  문화행사 중 예약 쪽과 같은 행사 ${before - culture.length}개 뺌`);
+  programs.push(...culture);
   for (const p of programs) p.kinds = kindsOf(p);
   // 같은 출처 안에서 똑같이 여러 번 등록된 것(제목·장소·날짜·시간·접수 시작이 모두 같음)은 하나만. 접수중인 쪽을 남김.
   const rank = (p) => ['접수중', '접수예정', '안내중'].indexOf(p.st) + 1 || 9;

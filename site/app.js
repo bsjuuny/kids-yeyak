@@ -87,7 +87,7 @@
       }
       return { cls: 'open', text: '접수중' };
     }
-    if (s === '안내중') return { cls: 'open', text: '안내중' };
+    if (s === '안내중') return { cls: 'open', text: p.src === 'culture' ? '행사 안내' : '안내중' };
     return { cls: 'closed', text: s };
   }
   const fmtAge = (x) => (x < 3 && x % 1 ? `${Math.round(x * 12)}개월` : `${Math.round(x)}세`);
@@ -119,6 +119,8 @@
     opening: { label: '곧 접수 시작 (7일 안)', test: (p) => p._st === '접수예정' && p._from - Date.now() <= 7 * DAY },
     new: { label: '최근 접수 시작 (7일)', test: (p) => p._from <= Date.now() && Date.now() - p._from <= 7 * DAY },
     lang: { label: '원어민·외국어 수업', test: (p) => !!p.lang },
+    culture: { label: '공연·행사', test: (p) => p.src === 'culture' },
+    gwanak: { label: '관악 육아종합지원센터', test: (p) => p.src === 'gwanak' },
     fav: { label: '★ 찜한 것', test: (p) => favs.has(p.id) },
   };
   const GROUP_TEST = {
@@ -438,7 +440,9 @@
   function card(p) {
     const b = badge(p);
     const period = p.useFrom === p.useTo ? md(p.useFrom) : `${md(p.useFrom)} ~ ${md(p.useTo)}`;
-    const rcpt = p.rcptFrom ? `${md(p.rcptFrom)}${hm(p.rcptFrom)} ~ ${md(p.rcptTo)}${hm(p.rcptTo)}` : '';
+    // 문화행사는 접수 시각을 주지 않는다 — 예매·신청은 각 기관 안내에서
+    const rcpt = p.rcptFrom ? `${md(p.rcptFrom)}${hm(p.rcptFrom)} ~ ${md(p.rcptTo)}${hm(p.rcptTo)}` : p.src === 'culture' ? '각 기관·예매처 안내' : '';
+    const goText = p.src === 'culture' ? '행사·예매 안내 ↗' : '예약 화면으로 ↗';
     const age = ageLabel(p);
     const tags = [
       age && `<span class="age${p.aSrc === 'word' ? ' guess' : ''}" title="${p.aSrc === 'word' ? '설명의 낱말로 짐작한 나이' : '설명에 적힌 나이'}">${esc(age)}</span>`,
@@ -446,6 +450,8 @@
       p.io && `<span class="tagx">${esc(p.io)}</span>`,
       p.family && '<span class="tagx">보호자 함께</span>',
       p.src === 'kium' && '<span class="tagx">키즈카페 프로그램</span>',
+      p.src === 'culture' && '<span class="tagx">서울시 문화행사</span>',
+      p.src === 'gwanak' && '<span class="tagx">관악구육아종합지원센터</span>',
       p.lang && '<span class="tagx">원어민·외국어</span>',
       p._km != null && origin() ? `<span class="tagx">${p._km < 1 ? `${Math.round(p._km * 1000)}m` : `${p._km.toFixed(1)}km`}</span>` : '',
     ].filter(Boolean).join('');
@@ -458,7 +464,7 @@
           <a class="title" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${esc(p.t)}</a>
           <div class="meta">${esc(p.gu)} · ${esc(p.place)} · ${esc(kindLabel(p))} · ${p.free ? '무료' : esc(p.pay)} ${tags}</div>
         </div>
-        <div class="row-dates"><span>접수 ${esc(rcpt)}</span><span>이용 ${esc(period)}</span></div>
+        <div class="row-dates"><span>${p.src === 'culture' ? '예매' : '접수'} ${esc(rcpt)}</span><span>이용 ${esc(period)}</span></div>
         ${remindBtn(p, true)}${star}
       </article>`;
     }
@@ -471,13 +477,13 @@
         <p class="place">${esc(p.place)}</p>
         <div class="ages">${tags}</div>
         <dl>
-          <div><dt>접수</dt><dd>${esc(rcpt) || '-'}</dd></div>
+          <div><dt>${p.src === 'culture' ? '예매' : '접수'}</dt><dd>${esc(rcpt) || '-'}</dd></div>
           <div><dt>이용</dt><dd>${esc(period)}${p.time ? ` · ${esc(p.time)}` : ''}</dd></div>
           ${capRow(p)}
           <div><dt>비용</dt><dd class="${p.free ? 'free' : ''}">${p.free ? '무료' : esc(p.pay)}</dd></div>
         </dl>
         <div class="actions">${remindBtn(p)}
-        <a class="go" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">예약 화면으로 ↗</a></div>
+        <a class="go" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${goText}</a></div>
       </div>
     </article>`;
     }
@@ -491,7 +497,7 @@
         <p class="place">${esc(p.place)}</p>
         <div class="ages">${tags}</div>
         <dl>
-          <div><dt>접수</dt><dd>${esc(rcpt) || '-'}</dd></div>
+          <div><dt>${p.src === 'culture' ? '예매' : '접수'}</dt><dd>${esc(rcpt) || '-'}</dd></div>
           <div><dt>이용</dt><dd>${esc(period)}${p.time ? ` · ${esc(p.time)}` : ''}</dd></div>
           ${capRow(p)}
           <div><dt>대상</dt><dd>${esc(p.tgt || '-')}</dd></div>
@@ -499,7 +505,7 @@
         </dl>
         ${more}
         <div class="actions">${remindBtn(p)}
-        <a class="go" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">예약 화면으로 ↗</a></div>
+        <a class="go" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${goText}</a></div>
       </div>
     </article>`;
   }
@@ -689,8 +695,14 @@
       sanitize();
       const src = j.sources || {};
       $('#updated').textContent = `${j.updatedAt} 기준`;
-      // 키움포털 수집이 실패해 지난번 것을 쓰는 중이면 알린다
-      if (src.kium && src.kium.stale) $('#updated').textContent += ` (키즈카페 프로그램은 ${src.kium.at || '이전'} 수집분)`;
+      // 출처별 기준 시각. 수집이 실패해 지난번 것을 쓰는 출처는 위에도 알린다
+      const NAMES = { seoul: '서울시 공공예약', kium: '키즈카페 프로그램', culture: '서울시 문화행사', gwanak: '관악구육아종합지원센터' };
+      const stale = Object.keys(NAMES).filter((k) => src[k] && src[k].stale);
+      if (stale.length) $('#updated').textContent += ` (${stale.map((k) => `${NAMES[k]} 자료는 ${src[k].at || '이전'} 수집분`).join(', ')})`;
+      const counts = { seoul: 0, kium: 0, culture: 0, gwanak: 0 };
+      for (const p of data) counts[p.src in counts ? p.src : 'seoul']++;
+      $('#srcTimes').textContent = Object.keys(NAMES).filter((k) => src[k] || counts[k])
+        .map((k) => `${NAMES[k]} ${counts[k]}개 · ${src[k] && src[k].at ? `${src[k].at} 수집` : '수집 시각 모름'}${src[k] && src[k].stale ? '(지난번 자료)' : ''}`).join(' / ');
       render();
     })
     .catch(() => { $('#items').innerHTML = '<div class="empty"><p>목록을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>'; });
