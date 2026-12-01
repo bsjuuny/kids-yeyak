@@ -113,7 +113,8 @@ export function toKiumProgram(r, cafes) {
     aMin: r.aMin, aMax: r.aMax, aSrc: r.aMin != null ? 'num' : '',
     family: /부모|양육자|보호자|가족|엄마|아빠/.test(r.title), lang: LANG.test(r.title) || undefined, io: '실내',
     url: `${BASE}BD_selectKidsCafeProgrm.do?q_progrmSn=${r.sn}`,
-    img: r.img,
+    // 사진은 공공누리 표시 없는 저작물이라 싣지 않는다(12-01) — 원래 페이지 링크로
+    img: '',
     lat: cafe ? +cafe.Y || null : null, lng: cafe ? +cafe.X || null : null,
     useFrom: r.date, useTo: r.date,
     rcptFrom: r.rcptFrom, rcptTo: r.rcptTo,

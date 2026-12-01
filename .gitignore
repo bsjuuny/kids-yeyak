@@ -13,3 +13,4 @@ alerts.json
 design-ref/*.log
 design-ref/codex-log*.txt
 design-ref/codex-result*.txt
+design-ref/review-diff.patch
