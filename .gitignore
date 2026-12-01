@@ -1,0 +1,15 @@
+node_modules/
+*.env
+.env*
+
+# 수집 원본·실행 상태(로컬 전용), 수집 결과(collect.mjs 가 하루 3번 다시 만듦)
+/data/
+/site/data/
+
+# 본인 알림 조건(공개 저장소라 제외) — alerts.example.json 참고
+alerts.json
+
+# Codex 실행 로그
+design-ref/*.log
+design-ref/codex-log*.txt
+design-ref/codex-result*.txt
