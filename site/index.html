@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>아이랑 서울 공공예약 — 서울시 아이 프로그램 한눈에</title>
+<meta name="description" content="서울시 공공서비스예약과 서울형 키즈카페 프로그램 중 아이·가족 프로그램만 모아 나이·날짜·지역·활동 종류·접수 상태로 거르고, 한 페이지 개수를 골라 볼 수 있습니다. 원어민 영어 프로그램도 모아 봅니다.">
+<link rel="canonical" href="https://bsjuuny2026.mycafe24.com/kids-yeyak/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="아이랑 서울 공공예약">
+<meta property="og:description" content="서울시 공공예약·서울형 키즈카페 아이 프로그램을 나이·날짜·지역으로 한눈에. 하루 세 번 갱신.">
+<meta property="og:url" content="https://bsjuuny2026.mycafe24.com/kids-yeyak/">
+<meta property="og:locale" content="ko_KR">
+<meta name="theme-color" content="#176b52">
+<link rel="stylesheet" href="style.css?v=8">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <div>
+      <h1>아이랑 서울 공공예약</h1>
+      <p class="sub">서울시 공공예약과 서울형 키즈카페의 아이·가족 프로그램만 모았어요. <span id="updated"></span></p>
+    </div>
+    <div class="search">
+      <input id="q" type="search" placeholder="프로그램·장소 검색 (예: 숲체험, 키즈카페)" autocomplete="off" aria-label="검색">
+    </div>
+  </div>
+</header>
+
+<main class="wrap layout">
+  <aside id="filters" class="filters" aria-label="필터">
+    <div class="filters-head">
+      <strong>필터</strong>
+      <button id="reset" class="link" type="button">모두 지우기</button>
+      <button id="closeFilters" class="link only-mobile" type="button">닫기</button>
+    </div>
+
+    <section class="fgroup">
+      <h2>우리 아이 나이 <span class="small-note">만 나이</span></h2>
+      <div class="age-row">
+        <select id="age" aria-label="아이 나이">
+          <option value="">나이 상관없이</option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="ageUnknown" checked> 나이가 안 적힌 것도 보기 <span class="n" id="ageUnknownN"></span></label>
+      <p class="hint">설명에 적힌 나이 범위로 거릅니다. 정확한 대상은 예약 화면에서 확인해 주세요.</p>
+    </section>
+
+    <section class="fgroup">
+      <h2>이용 날짜</h2>
+      <div class="chips" id="f-when"></div>
+      <label class="date-pick">직접 고르기 <input type="date" id="whenDate"></label>
+    </section>
+
+    <section class="fgroup">
+      <h2>지역 <button id="guAll" class="link small" type="button"></button></h2>
+      <div class="chips" id="f-gu"></div>
+    </section>
+
+    <section class="fgroup">
+      <h2>활동 종류 <span class="small-note">여러 개 고를 수 있어요</span></h2>
+      <div class="chips" id="f-kind"></div>
+    </section>
+
+    <section class="fgroup">
+      <h2>빠른 조건</h2>
+      <div class="chips" id="f-quick"></div>
+      <label class="check"><input type="checkbox" id="open" checked> 대상 제한 없는(누구나) 행사도 보기 <span class="n" id="openN"></span></label>
+    </section>
+
+    <section class="fgroup">
+      <h2>접수 상태</h2>
+      <div class="chips" id="f-st"></div>
+    </section>
+
+    <section class="fgroup">
+      <h2>거리</h2>
+      <div id="f-dist"></div>
+    </section>
+
+    <section class="fgroup">
+      <h2>실내·야외</h2>
+      <div class="chips" id="f-io"></div>
+    </section>
+
+    <section class="fgroup">
+      <h2>비용·함께</h2>
+      <div class="chips" id="f-free"></div>
+    </section>
+
+    <button id="applyMobile" class="primary only-mobile" type="button">결과 보기</button>
+  </aside>
+
+  <section class="results" aria-live="polite">
+    <div class="toolbar">
+      <button id="openFilters" class="only-mobile filter-btn" type="button">필터 <span id="activeCount"></span></button>
+      <p id="count" class="count"></p>
+      <div class="controls">
+        <label>정렬
+          <select id="sort">
+            <option value="deadline">접수 마감 빠른 순</option>
+            <option value="new">새로 열린 순</option>
+            <option value="use">이용 시작 빠른 순</option>
+            <option value="name">이름순</option>
+            <option value="near">가까운 순</option>
+          </select>
+        </label>
+        <label>한 페이지
+          <select id="size">
+            <option value="12">12개</option>
+            <option value="24">24개</option>
+            <option value="48">48개</option>
+            <option value="96">96개</option>
+            <option value="0">전체</option>
+          </select>
+        </label>
+        <div class="view" role="group" aria-label="보기 방식">
+          <button type="button" data-view="card" aria-pressed="true">카드</button>
+          <button type="button" data-view="list" aria-pressed="false">목록</button>
+        </div>
+        <label class="img-toggle"><input type="checkbox" id="showImg"> 사진</label>
+      </div>
+    </div>
+    <div id="activeFilters" class="active-filters"></div>
+    <p id="hiddenNote" class="hidden-note" aria-live="polite"></p>
+    <div id="items"></div>
+    <nav id="pager" class="pager" aria-label="페이지"></nav>
+    <p class="foot">자료: 서울 열린데이터광장 「서울시 공공서비스예약 정보」, 우리동네키움포털 서울형 키즈카페 프로그램(접수예정·접수중 전부, 원어민·외국어 수업 표시). 하루 세 번(새벽·낮·저녁) 갱신하며, 접수 상태는 접수 시각으로 바로잡아 보여 주지만, 남은 자리와 예약은 각 예약 화면에서 확인하세요. 날짜 필터는 운영 기간과 제목에 적힌 요일로 거릅니다.</p>
+  </section>
+</main>
+<script src="app.js?v=11"></script>
+</body>
+</html>

@@ -1,0 +1,154 @@
+// 접수 시작 알림(본인 텔레그램용). 조건은 alerts.json, 보낸 기록은 data/alert-state.json.
+// 보내기는 scheduler 쪽(run-kids-yeyak*.mjs)이 send 함수를 넘겨서 한다 — 이 파일은 네트워크를 쓰지 않는다.
+//
+// 세 가지 알림
+//   new   : 수집할 때마다(하루 3번) 조건에 새로 맞는 접수예정·접수중 프로그램
+//   eve   : 저녁(20시 이후 첫 확인 = 20:50)에 "내일 접수 시작" 모음 — 한 번씩만
+//   soon  : 접수 시작 40분 안쪽(매시 50분 확인 → 정각 접수는 10분 전) — 한 번씩만
+// 접수 시작 시각 실측(11-30, 851건): 정각 97%, 00시 189·15시 196·13시 129·11시 116, 월~금이 98%
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const PROGRAMS = path.join(root, 'site', 'data', 'programs.json');
+const RULES = path.join(root, 'alerts.json');
+const STATE = path.join(root, 'data', 'alert-state.json');
+const SITE = 'https://bsjuuny2026.mycafe24.com/kids-yeyak/';
+const MIN = 60000;
+
+// ---- 시간(KST) ----
+const parse = (s) => (s ? Date.parse(s.replace(' ', 'T') + (s.length <= 10 ? 'T00:00' : '') + ':00+09:00') : NaN);
+const kstYmd = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+const kstHour = (ms) => new Date(ms + 9 * 3600000).getUTCHours();
+const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
+const hm = (s) => (s.length > 10 ? ` ${s.slice(11, 16)}` : '');
+const WD = '일월화수목금토';
+const wd = (s) => WD[new Date(s.slice(0, 10) + 'T12:00:00+09:00').getUTCDay()];
+
+// 화면(app.js liveStatus)과 같은 보정: 자료 갱신 사이 접수 시작·마감
+export function liveStatus(p, now) {
+  if (p.st === '접수중' || p.st === '접수예정' || p.st === '안내중') {
+    const from = parse(p.rcptFrom), to = parse(p.rcptTo);
+    if (to < now) return p.st === '안내중' ? '안내중' : '접수종료';
+    if (from > now) return p.st === '안내중' ? '안내중' : '접수예정';
+    if (p.st === '접수예정' && from) return '접수중';
+  }
+  return p.st;
+}
+
+// ---- 조건 ----
+// 규칙 하나 안의 조건은 모두 만족(AND), 한 조건 안의 값들은 하나라도(OR). 빈 조건은 무시.
+//   q: ["숲", "서울식물원"]  제목·장소·요약에 들어 있는 낱말
+//   gu: ["관악구"], kinds: ["숲·자연·생태"], age: 5(만 나이, 나이 모르는 것도 포함), free: true, lang: true
+//   exclude: ["단체"]  제목에 있으면 뺌
+//   cafe: true  키즈카페 놀이 회차 예약(매주 새로 열림)도 받기 — 기본은 빼서 같은 알림이 매주 오지 않게
+export function matches(p, rule) {
+  if (p.sub === '서울형키즈카페' && p.src !== 'kium' && !rule.cafe) return false;
+  const text = `${p.t} ${p.place} ${p.sum ?? ''}`.toLowerCase();
+  if (rule.q?.length && !rule.q.some((w) => text.includes(String(w).toLowerCase()))) return false;
+  if (rule.exclude?.length && rule.exclude.some((w) => p.t.includes(w))) return false;
+  if (rule.gu?.length && !rule.gu.includes(p.gu)) return false;
+  if (rule.kinds?.length && !rule.kinds.some((k) => (p.kinds ?? []).includes(k))) return false;
+  if (rule.age != null && p.aMin != null && !(p.aMin < rule.age + 1 && p.aMax >= rule.age)) return false;
+  if (rule.free && !p.free) return false;
+  if (rule.lang && !p.lang) return false;
+  return true;
+}
+export const ruleNames = (p, rules) => rules.filter((r) => matches(p, r)).map((r) => r.name || '조건');
+
+// ---- 메시지 ----
+const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function line(p, st) {
+  const when = st === '접수예정'
+    ? `접수 ${md(p.rcptFrom)}(${wd(p.rcptFrom)})${hm(p.rcptFrom)} 시작`
+    : `접수중 ~${md(p.rcptTo)}${hm(p.rcptTo)}`;
+  const use = p.useFrom ? ` · 이용 ${p.useFrom === p.useTo ? md(p.useFrom) : `${md(p.useFrom)}~${md(p.useTo)}`}` : '';
+  const cap = p.capacity ? ` · 신청 ${p.applied}/${p.capacity}` : '';
+  const url = /^https?:\/\//.test(p.url) ? p.url : SITE;
+  return `• <a href="${esc(url)}">${esc(p.t)}</a>\n  ${esc(p.gu)} ${esc(p.place)}\n  ${when}${use}${cap}`;
+}
+// 텔레그램 한 통 4096자 — 넉넉히 3500자에서 자르고 나머지는 개수만
+function pack(head, items) {
+  let out = head;
+  let n = 0;
+  for (const it of items) {
+    if (out.length + it.length + 2 > 3500) break;
+    out += `\n\n${it}`;
+    n++;
+  }
+  if (n < items.length) out += `\n\n…외 ${items.length - n}개 → ${SITE}`;
+  return out;
+}
+
+// ---- 실행 ----
+function load(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
+
+/**
+ * @param {'new'|'tick'} mode  new = 수집 직후(새로 맞는 것), tick = 20·50분 확인(곧 시작·내일 시작)
+ * @param {(text:string)=>Promise<void>} send
+ * @returns {Promise<{sent:number, notes:string[]}>}
+ */
+export async function runAlerts(mode, send, { now = Date.now(), programs, rules, statePath = STATE } = {}) {
+  programs ??= load(PROGRAMS, { programs: [] }).programs;
+  rules ??= load(RULES, { rules: [] }).rules ?? [];
+  const notes = [];
+  if (!rules.length) return { sent: 0, notes: ['조건(alerts.json rules)이 비어 있음'] };
+  const first = !fs.existsSync(statePath);
+  const state = load(statePath, { matched: {}, eve: {}, soon: {} });
+  for (const k of ['matched', 'eve', 'soon']) state[k] ??= {};
+  const stamp = new Date(now + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+
+  const live = programs.map((p) => ({ p, st: liveStatus(p, now), rules: ruleNames(p, rules) })).filter((x) => x.rules.length);
+  let sent = 0;
+  const out = async (text) => { await send(text); sent++; };
+
+  if (mode === 'new') {
+    const fresh = live.filter((x) => (x.st === '접수예정' || x.st === '접수중') && !state.matched[x.p.id]);
+    if (fresh.length) {
+      // 접수 시작이 가까운 것부터
+      fresh.sort((a, b) => parse(a.p.rcptFrom) - parse(b.p.rcptFrom));
+      const head = first
+        ? `🔔 <b>아이랑 서울 공공예약 알림을 켰어요</b>\n지금 조건에 맞는 접수예정·접수중 ${fresh.length}개`
+        : `🆕 <b>조건에 새로 맞는 프로그램 ${fresh.length}개</b>`;
+      const byRule = new Map();
+      for (const x of fresh) { const k = x.rules.join(', '); (byRule.get(k) ?? byRule.set(k, []).get(k)).push(x); }
+      const items = [];
+      for (const [k, xs] of byRule) xs.forEach((x, i) => items.push((i === 0 ? `<b>[${esc(k)}]</b>\n` : '') + line(x.p, x.st)));
+      await out(pack(head, items));
+    }
+    for (const x of live) if (x.st === '접수예정' || x.st === '접수중') state.matched[x.p.id] ??= stamp;
+    notes.push(`새로 맞음 ${fresh.length}개`);
+  }
+
+  if (mode === 'tick') {
+    // 곧 시작: 지금~40분 뒤(앞선 확인이 몇 분 늦었을 수 있어 5분 전까지 봄)
+    const soon = live.filter((x) => {
+      const f = parse(x.p.rcptFrom);
+      return f > now - 5 * MIN && f <= now + 40 * MIN && !state.soon[x.p.id] && x.p.st !== '예약마감';
+    }).sort((a, b) => parse(a.p.rcptFrom) - parse(b.p.rcptFrom));
+    if (soon.length) {
+      const mins = Math.max(0, Math.round((parse(soon[0].p.rcptFrom) - now) / MIN));
+      await out(pack(`⏰ <b>${mins ? `${mins}분 뒤` : '지금'} 접수 시작</b> ${soon.length}개`, soon.map((x) => line(x.p, '접수예정'))));
+      for (const x of soon) state.soon[x.p.id] = stamp;
+    }
+    // 내일 시작: 저녁 8시 이후 첫 확인에 한 번
+    const tomorrow = kstYmd(now + 86400000);
+    if (kstHour(now) >= 20) {
+      const eve = live.filter((x) => x.p.rcptFrom?.slice(0, 10) === tomorrow && !state.eve[x.p.id] && x.st === '접수예정')
+        .sort((a, b) => parse(a.p.rcptFrom) - parse(b.p.rcptFrom));
+      if (eve.length) {
+        await out(pack(`📅 <b>내일 접수 시작 ${eve.length}개</b> (시작 10분쯤 전에 한 번 더 알려 드려요)`, eve.map((x) => line(x.p, '접수예정'))));
+        for (const x of eve) state.eve[x.p.id] = stamp;
+      }
+    }
+    notes.push(`곧 시작 ${soon.length}개`);
+  }
+
+  // 자료에서 사라진 것은 기록에서도 지운다(파일이 계속 커지지 않게)
+  const ids = new Set(programs.map((p) => p.id));
+  for (const k of ['matched', 'eve', 'soon']) for (const id of Object.keys(state[k])) if (!ids.has(id)) delete state[k][id];
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify(state));
+  return { sent, notes };
+}
