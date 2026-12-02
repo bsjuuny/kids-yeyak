@@ -437,6 +437,12 @@
     </div>`);
   }
 
+  // 서울 공공예약은 목록 상태만 준다 — 날짜·회차별 남은 자리는 API에 없어서 "접수중"이어도 원하는 날은 마감일 수 있다(12-02, 서울식물원 사례)
+  const seatNote = (p) => !p.src && (p._st === '접수중' || p._st === '접수예정') ? '날짜별 남은 자리는 공식 예약에서 확인' : '';
+  function seatRow(p) {
+    const n = seatNote(p);
+    return n ? `<p class="seatnote">ⓘ ${n}</p>` : ''; // 휴대폰 간단 카드는 dl 셋째 줄부터 숨기니 dl 밖에 둔다
+  }
   function card(p) {
     const b = badge(p);
     const period = p.useFrom === p.useTo ? md(p.useFrom) : `${md(p.useFrom)} ~ ${md(p.useTo)}`;
@@ -464,7 +470,7 @@
           <a class="title" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${esc(p.t)}</a>
           <div class="meta">${esc(p.gu)} · ${esc(p.place)} · ${esc(kindLabel(p))} · ${p.free ? '무료' : esc(p.pay)} ${tags}</div>
         </div>
-        <div class="row-dates"><span>${p.src === 'culture' ? '예매' : '접수'} ${esc(rcpt)}</span><span>이용 ${esc(period)}</span></div>
+        <div class="row-dates"><span>${p.src === 'culture' ? '예매' : '접수'} ${esc(rcpt)}</span><span>이용 ${esc(period)}</span>${seatNote(p) ? '<span class="seatnote">남은 자리는 공식 예약에서</span>' : ''}</div>
         ${remindBtn(p, true)}${star}
       </article>`;
     }
@@ -481,7 +487,7 @@
           <div><dt>이용</dt><dd>${esc(period)}${p.time ? ` · ${esc(p.time)}` : ''}</dd></div>
           ${capRow(p)}
           <div><dt>비용</dt><dd class="${p.free ? 'free' : ''}">${p.free ? '무료' : esc(p.pay)}</dd></div>
-        </dl>
+        </dl>${seatRow(p)}
         <div class="actions">${remindBtn(p)}
         <a class="go" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${goText}</a></div>
       </div>
@@ -502,7 +508,7 @@
           ${capRow(p)}
           <div><dt>대상</dt><dd>${esc(p.tgt || '-')}</dd></div>
           <div><dt>비용</dt><dd class="${p.free ? 'free' : ''}">${p.free ? '무료' : esc(p.pay)}</dd></div>
-        </dl>
+        </dl>${seatRow(p)}
         ${more}
         <div class="actions">${remindBtn(p)}
         <a class="go" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${goText}</a></div>
