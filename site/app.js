@@ -552,7 +552,7 @@
     renderFacets();
     renderActive();
     renderHidden(list.length);
-    $('#q').value = st.q;
+    if (!qTimer) $('#q').value = st.q;
     $('#sort').value = st.sort;
     $('#size').value = String(st.size);
     $('#showImg').checked = st.img;
@@ -654,7 +654,11 @@
     }
   });
   let qTimer;
-  $('#q').addEventListener('input', (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { st.q = e.target.value.trim(); update(); }, 200); });
+  $('#q').addEventListener('input', (e) => {
+    st.q = e.target.value.trim();
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { qTimer = null; update(); }, 200);
+  });
   // 주소·저장소에서 온 값 중 자료에 없는 것은 버린다(잘못된 값 하나로 결과 0개가 되지 않게)
   function sanitize() {
     if (!data.length) return;
@@ -669,47 +673,139 @@
   window.addEventListener('hashchange', () => { fromHash(); sanitize(); render(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeRemind(); closeFilters(); } });
 
-  // 페이지를 오래 열어 둘 때 마감 지난 것이 접수중으로 남지 않게 1분마다 확인, 바뀌었으면 다시 그림
-  // 날짜가 바뀌면(D-1 → 오늘 마감, 오늘·주말 날짜) 상태가 그대로여도 다시 그림
-  let shownDay = kstDate();
-  setInterval(() => {
-    if (!data.length || document.hidden) return;
+
+  // ---------- 목록 최신성 확인 ----------
+  // 목록 파일은 수집기가 갱신한다. 브라우저는 공식 예약 API를 직접 호출하지 않는다.
+  const POLL_MS = 5 * 60000, RETURN_MS = 60000, TIMEOUT_MS = 15000;
+  let shownDay = kstDate(), snapshot = null, validators = {}, inFlight = false;
+  let lastAttemptAt = null, lastCheckedAt = null, appliedAt = null, failures = 0, retryAt = 0;
+  const stamp = (ms) => new Date(ms).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
+  function showRefreshInfo() {
+    const parts = [];
+    if (appliedAt != null) parts.push('화면 자료 반영 ' + stamp(appliedAt));
+    if (lastCheckedAt != null) parts.push('마지막 확인 ' + stamp(lastCheckedAt));
+    if (failures) parts.push(snapshot !== null ? '최신 확인 실패 · 이전 자료 표시 중' : '목록 확인 실패 · 자동 재시도');
+    $('#refreshInfo').textContent = parts.length ? ' · ' + parts.join(' · ') : ' · 자료 확인 중';
+  }
+  function prepareSnapshot(j) {
+    if (!j || typeof j.updatedAt !== 'string' || !j.updatedAt || !Array.isArray(j.programs) ||
+        (j.sources != null && (typeof j.sources !== 'object' || Array.isArray(j.sources)))) {
+      throw new Error('invalid programs snapshot');
+    }
+    const next = j.programs.map((p) => {
+      if (!p || ['id', 't', 'gu', 'st'].some((k) => typeof p[k] !== 'string' || !p[k]) ||
+          ['rcptFrom', 'rcptTo', 'useFrom', 'useTo'].some((k) => p[k] != null && typeof p[k] !== 'string') ||
+          (p.kinds != null && (!Array.isArray(p.kinds) || p.kinds.some((k) => typeof k !== 'string'))) ||
+          (p.days != null && !Array.isArray(p.days)) ||
+          (p.io != null && typeof p.io !== 'string')) {
+        throw new Error('invalid program row');
+      }
+      const to = parse(p.rcptTo), from = parse(p.rcptFrom), use = parse(p.useFrom);
+      return {
+        ...p, _st: '', _to: to && Number.isFinite(+to) ? +to : BIG,
+        _from: from && Number.isFinite(+from) ? +from : 0,
+        _use: use && Number.isFinite(+use) ? +use : BIG,
+        _text: `${p.t} ${p.place} ${p.sub} ${(p.kinds || []).join(' ')} ${p.cat} ${p.gu} ${p.tgt} ${p.sum}`.toLowerCase(),
+      };
+    });
+    // 구 가운데 = 그 구 프로그램 좌표의 중앙값
+    const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    const byGu = Object.create(null), centers = Object.create(null);
+    for (const p of next) if (p.lat && p.lng && p.gu !== '기타') (byGu[p.gu] ||= []).push(p);
+    for (const [g, ps] of Object.entries(byGu)) centers[g] = { lat: med(ps.map((p) => p.lat)), lng: med(ps.map((p) => p.lng)) };
+    const src = j.sources || {};
+    const NAMES = { seoul: '서울시 공공예약', kium: '키즈카페 프로그램', culture: '서울시 문화행사', gwanak: '관악구육아종합지원센터' };
+    const stale = Object.keys(NAMES).filter((k) => src[k] && src[k].stale);
+    let collected = '서울시 공공예약 수집 ' + j.updatedAt;
+    if (stale.length) collected += ` (${stale.map((k) => `${NAMES[k]} 자료는 ${src[k].at || '이전'} 수집분`).join(', ')})`;
+    const counts = { seoul: 0, kium: 0, culture: 0, gwanak: 0 };
+    for (const p of next) counts[Object.prototype.hasOwnProperty.call(counts, p.src) ? p.src : 'seoul']++;
+    const sourceTimes = Object.keys(NAMES).filter((k) => src[k] || counts[k])
+      .map((k) => `${NAMES[k]} ${counts[k]}개 · ${src[k] && src[k].at ? `${src[k].at} 수집` : '수집 시각 모름'}${src[k] && src[k].stale ? '(지난번 자료)' : ''}`).join(' / ');
+    return { next, centers, collected, sourceTimes };
+  }
+  function applySnapshot(prepared) {
+    data = prepared.next;
+    // 갱신 중 자료가 잠시 없는 구도 사용자가 고른 기준 위치는 유지한다.
+    const selectedCenter = st.from && guCenter[st.from];
+    for (const g of Object.keys(guCenter)) delete guCenter[g];
+    Object.assign(guCenter, prepared.centers);
+    if (selectedCenter && !guCenter[st.from]) guCenter[st.from] = selectedCenter;
+    // 최초 로드만 주소의 잘못된 값을 정리한다. 이후에는 0건이어도 필터·찜·페이지를 보존한다.
+    if (snapshot === null) sanitize();
+    $('#updated').textContent = prepared.collected;
+    $('#srcTimes').textContent = prepared.sourceTimes;
+    shownDay = kstDate();
+    render();
+  }
+  function refreshClock() {
+    if (snapshot === null || document.hidden) return;
     const day = kstDate();
     if (refreshStatus() || day !== shownDay) { shownDay = day; render(); }
+  }
+  async function refreshPrograms(minAge = POLL_MS) {
+    const now = Date.now();
+    if (document.hidden || inFlight ||
+        (failures ? now < retryAt : lastAttemptAt != null && now - lastAttemptAt < minAge)) return;
+    inFlight = true;
+    lastAttemptAt = now;
+    const headers = {};
+    if (validators.etag) headers['If-None-Match'] = validators.etag;
+    else if (validators.modified) headers['If-Modified-Since'] = validators.modified;
+    const conditional = Object.keys(headers).length > 0;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      // 검증자가 있으면 직접 조건부 GET. 없으면 브라우저의 캐시 재검증을 사용한다.
+      const response = await fetch('data/programs.json', { cache: conditional ? 'no-store' : 'no-cache', headers, signal: controller.signal });
+      if (response.status === 304) {
+        if (snapshot === null) throw new Error('304 without snapshot');
+        validators = { etag: response.headers.get('ETag') || validators.etag, modified: response.headers.get('Last-Modified') || validators.modified };
+      } else {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const body = await response.text();
+        if (body !== snapshot) {
+          const prepared = prepareSnapshot(JSON.parse(body));
+          applySnapshot(prepared);
+          snapshot = body;
+          appliedAt = Date.now();
+        }
+        // 실패하거나 잘못된 응답의 검증자는 기억하지 않는다.
+        validators = { etag: response.headers.get('ETag'), modified: response.headers.get('Last-Modified') };
+      }
+      lastCheckedAt = Date.now();
+      failures = 0;
+      retryAt = 0;
+    } catch {
+      failures++;
+      retryAt = Date.now() + Math.min(POLL_MS, RETURN_MS * 2 ** Math.min(failures - 1, 3));
+      if (snapshot === null) $('#items').innerHTML = '<div class="empty"><p>목록을 불러오지 못했어요. 연결되면 자동으로 다시 확인해요.</p></div>';
+    } finally {
+      clearTimeout(timeout);
+      inFlight = false;
+      showRefreshInfo();
+    }
+  }
+  function onReturn() {
+    if (document.hidden) return;
+    refreshClock();
+    void refreshPrograms(RETURN_MS);
+  }
+  // 시간 계산은 1분, 네트워크는 최대 5분 간격. 숨은 탭에서는 두 작업 모두 중지.
+  setInterval(() => {
+    if (document.hidden) return;
+    refreshClock();
+    void refreshPrograms(POLL_MS);
   }, 60000);
+  document.addEventListener('visibilitychange', onReturn);
+  window.addEventListener('focus', onReturn);
+  window.addEventListener('pageshow', onReturn);
+  window.addEventListener('online', onReturn);
 
   // ---------- 시작 ----------
   loadLocal();
   fromHash();
   if (st.from === '@me') st.from = '';
-  fetch('data/programs.json', { cache: 'no-cache' })
-    .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then((j) => {
-      data = j.programs.map((p) => {
-        const to = parse(p.rcptTo), from = parse(p.rcptFrom), use = parse(p.useFrom);
-        return {
-          ...p, _st: '', _to: to ? +to : BIG, _from: from ? +from : 0, _use: use ? +use : BIG,
-          _text: `${p.t} ${p.place} ${p.sub} ${(p.kinds || []).join(' ')} ${p.cat} ${p.gu} ${p.tgt} ${p.sum}`.toLowerCase(),
-        };
-      });
-      // 구 가운데 = 그 구 프로그램 좌표의 중앙값(평균은 멀리 떨어진 한 곳에 끌려감)
-      const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-      const byGu = {};
-      for (const p of data) if (p.lat && p.lng && p.gu !== '기타') (byGu[p.gu] ||= []).push(p);
-      for (const [g, ps] of Object.entries(byGu)) guCenter[g] = { lat: med(ps.map((p) => p.lat)), lng: med(ps.map((p) => p.lng)) };
-      if (st.from && st.from !== '@me' && !guCenter[st.from]) { st.from = ''; st.dist = 0; }
-      sanitize();
-      const src = j.sources || {};
-      $('#updated').textContent = `${j.updatedAt} 기준`;
-      // 출처별 기준 시각. 수집이 실패해 지난번 것을 쓰는 출처는 위에도 알린다
-      const NAMES = { seoul: '서울시 공공예약', kium: '키즈카페 프로그램', culture: '서울시 문화행사', gwanak: '관악구육아종합지원센터' };
-      const stale = Object.keys(NAMES).filter((k) => src[k] && src[k].stale);
-      if (stale.length) $('#updated').textContent += ` (${stale.map((k) => `${NAMES[k]} 자료는 ${src[k].at || '이전'} 수집분`).join(', ')})`;
-      const counts = { seoul: 0, kium: 0, culture: 0, gwanak: 0 };
-      for (const p of data) counts[p.src in counts ? p.src : 'seoul']++;
-      $('#srcTimes').textContent = Object.keys(NAMES).filter((k) => src[k] || counts[k])
-        .map((k) => `${NAMES[k]} ${counts[k]}개 · ${src[k] && src[k].at ? `${src[k].at} 수집` : '수집 시각 모름'}${src[k] && src[k].stale ? '(지난번 자료)' : ''}`).join(' / ');
-      render();
-    })
-    .catch(() => { $('#items').innerHTML = '<div class="empty"><p>목록을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p></div>'; });
+  showRefreshInfo();
+  void refreshPrograms(0);
 })();
