@@ -26,7 +26,9 @@
   };
 
   // ---------- 날짜(KST) ----------
-  const kstDate = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' });
+  // KST 날짜 포매터는 매 행마다 생성하지 않고 재사용한다.
+  const kstFormatter = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' });
+  const kstDate = (d = new Date()) => kstFormatter.format(d);
   const addDays = (ymd, n) => kstDate(new Date(Date.parse(ymd + 'T12:00:00+09:00') + n * DAY));
   const dow = (ymd) => new Date(ymd + 'T12:00:00+09:00').getUTCDay();
   const parse = (s) => (s ? new Date(s.replace(' ', 'T') + (s.length <= 10 ? 'T00:00' : '') + ':00+09:00') : null);
@@ -40,11 +42,15 @@
     const a = addDays(sat, offsetWeeks * 7), b = addDays(a, 1);
     return [offsetWeeks === 0 && d === 0 ? t : a, b];
   }
+  let rangeDay = null, ranges = {};
   function whenRange(w) {
     if (!w) return null;
-    if (w === 'today') return [kstDate(), kstDate()];
-    if (w === 'weekend') return weekend(0);
-    if (w === 'nextweekend') return weekend(1);
+    if (w === 'today' || w === 'weekend' || w === 'nextweekend') {
+      // 한국 날짜 기준으로 하루에 최대 3개 범위만 저장한다.
+      const day = Math.floor((Date.now() + 9 * 3600000) / DAY);
+      if (rangeDay !== day) { rangeDay = day; ranges = {}; }
+      return ranges[w] ||= w === 'today' ? [kstDate(), kstDate()] : weekend(w === 'weekend' ? 0 : 1);
+    }
     if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return [w, w];
     return null;
   }
@@ -60,10 +66,10 @@
   // 접수예정 → 시작 시각이 지나면 접수중(11-30 Codex 리뷰: 접수예정만 그대로 남던 것), 마감 시각이 지나면 접수종료.
   function liveStatus(p, now = Date.now()) {
     if (p.st === '접수중' || p.st === '접수예정' || p.st === '안내중') {
-      const from = parse(p.rcptFrom), to = parse(p.rcptTo);
-      if (to && +to < now) return p.st === '안내중' ? '안내중' : '접수종료';
-      if (from && +from > now) return p.st === '안내중' ? '안내중' : '접수예정';
-      if (p.st === '접수예정' && from) return '접수중';
+      // 스냅샷 반영 시 파싱한 숫자를 재사용한다(1분마다 전체 날짜 재파싱 방지).
+      if (p._to < now) return p.st === '안내중' ? '안내중' : '접수종료';
+      if (p._from > now) return p.st === '안내중' ? '안내중' : '접수예정';
+      if (p.st === '접수예정' && p._from) return '접수중';
     }
     return p.st;
   }
@@ -107,7 +113,7 @@
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(h));
   }
-  const guCenter = {};
+  const guCenter = Object.create(null);
   function origin() {
     if (st.from === '@me') return geo;
     return guCenter[st.from] || null;
@@ -675,7 +681,6 @@
 
 
   // ---------- 목록 최신성 확인 ----------
-  // 목록 파일은 수집기가 갱신한다. 브라우저는 공식 예약 API를 직접 호출하지 않는다.
   const POLL_MS = 5 * 60000, RETURN_MS = 60000, TIMEOUT_MS = 15000;
   let shownDay = kstDate(), snapshot = null, validators = {}, inFlight = false;
   let lastAttemptAt = null, lastCheckedAt = null, appliedAt = null, failures = 0, retryAt = 0;
@@ -696,8 +701,7 @@
       if (!p || ['id', 't', 'gu', 'st'].some((k) => typeof p[k] !== 'string' || !p[k]) ||
           ['rcptFrom', 'rcptTo', 'useFrom', 'useTo'].some((k) => p[k] != null && typeof p[k] !== 'string') ||
           (p.kinds != null && (!Array.isArray(p.kinds) || p.kinds.some((k) => typeof k !== 'string'))) ||
-          (p.days != null && !Array.isArray(p.days)) ||
-          (p.io != null && typeof p.io !== 'string')) {
+          (p.days != null && !Array.isArray(p.days)) || (p.io != null && typeof p.io !== 'string')) {
         throw new Error('invalid program row');
       }
       const to = parse(p.rcptTo), from = parse(p.rcptFrom), use = parse(p.useFrom);
@@ -708,7 +712,6 @@
         _text: `${p.t} ${p.place} ${p.sub} ${(p.kinds || []).join(' ')} ${p.cat} ${p.gu} ${p.tgt} ${p.sum}`.toLowerCase(),
       };
     });
-    // 구 가운데 = 그 구 프로그램 좌표의 중앙값
     const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
     const byGu = Object.create(null), centers = Object.create(null);
     for (const p of next) if (p.lat && p.lng && p.gu !== '기타') (byGu[p.gu] ||= []).push(p);
@@ -725,18 +728,31 @@
     return { next, centers, collected, sourceTimes };
   }
   function applySnapshot(prepared) {
-    data = prepared.next;
-    // 갱신 중 자료가 잠시 없는 구도 사용자가 고른 기준 위치는 유지한다.
-    const selectedCenter = st.from && guCenter[st.from];
-    for (const g of Object.keys(guCenter)) delete guCenter[g];
-    Object.assign(guCenter, prepared.centers);
-    if (selectedCenter && !guCenter[st.from]) guCenter[st.from] = selectedCenter;
-    // 최초 로드만 주소의 잘못된 값을 정리한다. 이후에는 0건이어도 필터·찜·페이지를 보존한다.
-    if (snapshot === null) sanitize();
-    $('#updated').textContent = prepared.collected;
-    $('#srcTimes').textContent = prepared.sourceTimes;
-    shownDay = kstDate();
-    render();
+    const oldData = data, oldCenters = { ...guCenter };
+    const oldUpdated = $('#updated').textContent, oldSrc = $('#srcTimes').textContent;
+    const oldState = { ...st };
+    try {
+      data = prepared.next;
+      const selectedCenter = st.from && guCenter[st.from];
+      for (const g of Object.keys(guCenter)) delete guCenter[g];
+      Object.assign(guCenter, prepared.centers);
+      if (selectedCenter && !guCenter[st.from]) guCenter[st.from] = selectedCenter;
+      // 최초만 잘못된 주소 필터를 정리한다. 이후 자료가 0건이어도 선택을 유지한다.
+      if (snapshot === null) sanitize();
+      $('#updated').textContent = prepared.collected;
+      $('#srcTimes').textContent = prepared.sourceTimes;
+      render();
+      shownDay = kstDate();
+    } catch (err) {
+      data = oldData;
+      for (const g of Object.keys(guCenter)) delete guCenter[g];
+      Object.assign(guCenter, oldCenters);
+      Object.assign(st, oldState);
+      $('#updated').textContent = oldUpdated;
+      $('#srcTimes').textContent = oldSrc;
+      if (snapshot !== null) render();
+      throw err;
+    }
   }
   function refreshClock() {
     if (snapshot === null || document.hidden) return;
@@ -752,12 +768,12 @@
     const headers = {};
     if (validators.etag) headers['If-None-Match'] = validators.etag;
     else if (validators.modified) headers['If-Modified-Since'] = validators.modified;
-    const conditional = Object.keys(headers).length > 0;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      // 검증자가 있으면 직접 조건부 GET. 없으면 브라우저의 캐시 재검증을 사용한다.
-      const response = await fetch('data/programs.json', { cache: conditional ? 'no-store' : 'no-cache', headers, signal: controller.signal });
+      const response = await fetch('data/programs.json', {
+        cache: Object.keys(headers).length ? 'no-store' : 'no-cache', headers, signal: controller.signal,
+      });
       if (response.status === 304) {
         if (snapshot === null) throw new Error('304 without snapshot');
         validators = { etag: response.headers.get('ETag') || validators.etag, modified: response.headers.get('Last-Modified') || validators.modified };
@@ -765,12 +781,11 @@
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const body = await response.text();
         if (body !== snapshot) {
-          const prepared = prepareSnapshot(JSON.parse(body));
-          applySnapshot(prepared);
+          applySnapshot(prepareSnapshot(JSON.parse(body)));
+          // 원본 문자열은 마지막 한 건만 저장한다. 같은 200 응답은 파싱/렌더하지 않는다.
           snapshot = body;
           appliedAt = Date.now();
         }
-        // 실패하거나 잘못된 응답의 검증자는 기억하지 않는다.
         validators = { etag: response.headers.get('ETag'), modified: response.headers.get('Last-Modified') };
       }
       lastCheckedAt = Date.now();
@@ -791,7 +806,7 @@
     refreshClock();
     void refreshPrograms(RETURN_MS);
   }
-  // 시간 계산은 1분, 네트워크는 최대 5분 간격. 숨은 탭에서는 두 작업 모두 중지.
+  // 단일 타이머: 로컬 시각 확인 1분, 네트워크 확인 5분. 숨은 탭에서는 건너뛴다.
   setInterval(() => {
     if (document.hidden) return;
     refreshClock();
