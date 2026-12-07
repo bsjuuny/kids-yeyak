@@ -8,6 +8,8 @@ node_modules/
 
 # 본인 알림 조건(공개 저장소라 제외) — alerts.example.json 참고
 alerts.json
+alerts.json.bak
+alerts.json.tmp
 
 # Codex 실행 로그
 design-ref/*.log

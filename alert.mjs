@@ -59,6 +59,8 @@ export function matches(p, rule) {
   if (rule.lang && !p.lang) return false;
   return true;
 }
+// 조건이 하나도 없는 규칙은 모든 프로그램에 맞아 버린다 — 알림에서는 쓰지 않는다(cafe 는 범위를 넓힐 뿐이라 조건이 아님)
+export const hasCondition = (r) => ['q', 'exclude', 'src', 'gu', 'kinds'].some((k) => r[k]?.length) || r.age != null || !!r.free || !!r.lang;
 export const ruleNames = (p, rules) => rules.filter((r) => matches(p, r)).map((r) => r.name || '조건');
 
 // ---- 메시지 ----
@@ -101,6 +103,8 @@ function load(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'u
 export async function runAlerts(mode, send, { now = Date.now(), programs, rules, statePath = STATE } = {}) {
   programs ??= load(PROGRAMS, { programs: [] }).programs;
   rules ??= load(RULES, { rules: [] }).rules ?? [];
+  // off:true(텔레그램 설정 화면에서 끈 조건)와 조건이 빈 규칙은 건너뛴다
+  rules = rules.filter((r) => !r.off && hasCondition(r));
   const notes = [];
   if (!rules.length) return { sent: 0, notes: ['조건(alerts.json rules)이 비어 있음'] };
   const first = !fs.existsSync(statePath);
