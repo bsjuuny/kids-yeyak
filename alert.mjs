@@ -106,11 +106,17 @@ export async function runAlerts(mode, send, { now = Date.now(), programs, rules,
   // off:true(텔레그램 설정 화면에서 끈 조건)와 조건이 빈 규칙은 건너뛴다
   rules = rules.filter((r) => !r.off && hasCondition(r));
   const notes = [];
-  if (!rules.length) return { sent: 0, notes: ['조건(alerts.json rules)이 비어 있음'] };
+  if (!rules.length) notes.push('켜진 조건이 없음(alerts.json rules)');
   const first = !fs.existsSync(statePath);
   const state = load(statePath, { matched: {}, eve: {}, soon: {} });
   for (const k of ['matched', 'eve', 'soon']) state[k] ??= {};
+  // seen: 목록에 한 번이라도 나온 프로그램. "새로 맞음" 알림은 여기 없는(=목록에 처음 나온) 것만 보낸다 —
+  // 같은 프로그램이 상태만 바뀌었거나 조건을 새로 켠 경우에 이미 있던 것이 한꺼번에 오지 않게(12-07 사용자 요청).
+  // 기록 파일에 seen 이 없던 옛 상태면 지금 목록 전체를 본 것으로 먼저 채운다(처음 한 번만).
+  const migrate = !state.seen && !first;
+  state.seen ??= {};
   const stamp = new Date(now + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  if (migrate) for (const p of programs) state.seen[p.id] ??= stamp;
 
   const live = programs.map((p) => ({ p, st: liveStatus(p, now), rules: ruleNames(p, rules) })).filter((x) => x.rules.length);
   let sent = 0, failed = null;
@@ -126,7 +132,8 @@ export async function runAlerts(mode, send, { now = Date.now(), programs, rules,
   };
 
   if (mode === 'new') {
-    const fresh = live.filter((x) => (x.st === '접수예정' || x.st === '접수중') && !state.matched[x.p.id]);
+    const fresh = live.filter((x) => (x.st === '접수예정' || x.st === '접수중') && !state.matched[x.p.id] && (first || !state.seen[x.p.id]));
+    let unsent = new Set();
     if (fresh.length) {
       // 접수 시작이 가까운 것부터
       fresh.sort((a, b) => parse(a.p.rcptFrom) - parse(b.p.rcptFrom));
@@ -138,11 +145,13 @@ export async function runAlerts(mode, send, { now = Date.now(), programs, rules,
       const items = [], order = [];
       for (const [k, xs] of byRule) xs.forEach((x, i) => { items.push((i === 0 ? `<b>[${esc(k)}]</b>\n` : '') + line(x.p, x.st)); order.push(x.p.id); });
       const n = await out(pack(head, items));
-      const unsent = new Set(order.slice(n));
+      unsent = new Set(order.slice(n));
       for (const x of live) if ((x.st === '접수예정' || x.st === '접수중') && !unsent.has(x.p.id)) state.matched[x.p.id] ??= stamp;
     } else {
       for (const x of live) if (x.st === '접수예정' || x.st === '접수중') state.matched[x.p.id] ??= stamp;
     }
+    // 못 보낸 것은 seen 으로 기록하지 않아 다음 확인 때 다시 시도한다
+    for (const p of programs) if (!unsent.has(p.id)) state.seen[p.id] ??= stamp;
     notes.push(`새로 맞음 ${fresh.length}개`);
   }
 
@@ -173,6 +182,9 @@ export async function runAlerts(mode, send, { now = Date.now(), programs, rules,
   // 자료에서 사라진 것은 기록에서도 지운다(파일이 계속 커지지 않게)
   const ids = new Set(programs.map((p) => p.id));
   for (const k of ['matched', 'eve', 'soon']) for (const id of Object.keys(state[k])) if (!ids.has(id)) delete state[k][id];
+  // seen 은 목록에서 잠깐 빠졌다 돌아오는 경우(수집 일시 누락)를 위해 45일 동안 남긴다
+  const cutoff = new Date(now - 45 * 86400000 + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  for (const [id, at] of Object.entries(state.seen)) if (!ids.has(id) && at < cutoff) delete state.seen[id];
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
   fs.writeFileSync(statePath, JSON.stringify(state));
   if (failed) throw failed; // 기록은 저장한 뒤 실패를 알린다

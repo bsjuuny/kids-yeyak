@@ -84,7 +84,7 @@ test('긴 알림은 여러 통으로 나누고, 못 보낸 것은 보냄으로 �
   const many = Array.from({ length: 400 }, (_, i) => P({ id: `A${i}`, t: `원어민 영어 놀이 ${'가'.repeat(60)} ${i}` }));
   const sent = [];
   const statePath = tmp();
-  fs.writeFileSync(statePath, JSON.stringify({ matched: {}, eve: {}, soon: {} }));
+  fs.writeFileSync(statePath, JSON.stringify({ matched: {}, eve: {}, soon: {}, seen: {} }));
   await runAlerts('new', async (t) => { sent.push(t); }, { now: T('2026-12-01T09:00'), programs: many, rules, statePath });
   assert.equal(sent.length, 4);
   assert.ok(sent.every((t) => t.length <= 4096));
@@ -108,7 +108,7 @@ test('출처 조건(src)', () => {
 test('나눠 보내다 실패하면 성공한 통의 항목만 기록하고, 다음엔 나머지만 보낸다', async () => {
   const many = Array.from({ length: 200 }, (_, i) => P({ id: `B${i}`, t: `원어민 영어 놀이 ${'나'.repeat(60)} ${i}` }));
   const statePath = tmp();
-  fs.writeFileSync(statePath, JSON.stringify({ matched: {}, eve: {}, soon: {} }));
+  fs.writeFileSync(statePath, JSON.stringify({ matched: {}, eve: {}, soon: {}, seen: {} }));
   let calls = 0;
   await assert.rejects(runAlerts('new', async () => { if (++calls === 2) throw new Error('telegram down'); }, { now: T('2026-12-01T09:00'), programs: many, rules, statePath }));
   const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
@@ -117,4 +117,48 @@ test('나눠 보내다 실패하면 성공한 통의 항목만 기록하고, 다
   const again = [];
   await runAlerts('new', async (t) => { again.push(t); }, { now: T('2026-12-01T12:40'), programs: many, rules, statePath });
   assert.match(again[0], new RegExp(`새로 맞는 프로그램 ${200 - marked}개`));
+});
+
+test('새로 맞음은 목록에 처음 나온 것만: 이미 있던 것이 조건을 새로 맞춰도 보내지 않는다', async () => {
+  const statePath = tmp(); const sent = [];
+  const send = async (t) => { sent.push(t); };
+  const old = P({ id: 'OLD', st: '예약마감' }); // 처음엔 마감이라 조건 밖
+  await runAlerts('new', send, { now: T('2026-11-30T19:00'), programs: [old], rules, statePath }); // 켜짐 안내(처음)
+  sent.length = 0;
+  await runAlerts('new', send, { now: T('2026-12-01T03:00'), programs: [old, P({ id: 'NEW' })], rules, statePath });
+  assert.equal(sent.length, 1); assert.match(sent[0], /새로 맞는 프로그램 1개/);
+  sent.length = 0;
+  // 마감이었던 OLD 가 다시 접수예정으로 — 이미 목록에 있었으니 알리지 않는다
+  await runAlerts('new', send, { now: T('2026-12-01T12:00'), programs: [P({ id: 'OLD' }), P({ id: 'NEW' })], rules, statePath });
+  assert.equal(sent.length, 0);
+});
+
+test('조건을 새로 켜도 이미 있던 프로그램은 한꺼번에 오지 않는다', async () => {
+  const statePath = tmp(); const sent = [];
+  const send = async (t) => { sent.push(t); };
+  const programs = [P({ id: 'A' }), P({ id: 'B', gu: '관악구', lang: undefined })];
+  await runAlerts('new', send, { now: T('2026-11-30T19:00'), programs, rules, statePath });
+  sent.length = 0;
+  const more = [...rules, { name: '관악 전부', gu: ['관악구'] }]; // 새 조건: B 가 맞지만 이미 있던 것
+  await runAlerts('new', send, { now: T('2026-12-01T03:00'), programs, rules: more, statePath });
+  assert.equal(sent.length, 0);
+  await runAlerts('new', send, { now: T('2026-12-01T12:00'), programs: [...programs, P({ id: 'C', gu: '관악구', lang: undefined })], rules: more, statePath });
+  assert.equal(sent.length, 1); assert.match(sent[0], /새로 맞는 프로그램 1개/);
+});
+
+test('seen 이 없던 옛 기록은 지금 목록을 본 것으로 채우고 시작(한꺼번에 재발송 방지)', async () => {
+  const statePath = tmp(); const sent = [];
+  fs.writeFileSync(statePath, JSON.stringify({ matched: {}, eve: {}, soon: {} }));
+  await runAlerts('tick', async (t) => { sent.push(t); }, { now: T('2026-12-01T03:00'), programs: [P({ id: 'A' })], rules, statePath });
+  await runAlerts('new', async (t) => { sent.push(t); }, { now: T('2026-12-01T12:00'), programs: [P({ id: 'A' }), P({ id: 'N' })], rules, statePath });
+  assert.equal(sent.length, 1); assert.match(sent[0], /새로 맞는 프로그램 1개/);
+});
+
+test('못 보낸 새 프로그램은 seen 으로 기록하지 않아 다음에 다시 시도', async () => {
+  const statePath = tmp();
+  fs.writeFileSync(statePath, JSON.stringify({ matched: {}, eve: {}, soon: {}, seen: {} }));
+  await assert.rejects(runAlerts('new', async () => { throw new Error('down'); }, { now: T('2026-12-01T09:00'), programs: [P({ id: 'X' })], rules, statePath }));
+  const again = [];
+  await runAlerts('new', async (t) => { again.push(t); }, { now: T('2026-12-01T12:00'), programs: [P({ id: 'X' })], rules, statePath });
+  assert.equal(again.length, 1);
 });
