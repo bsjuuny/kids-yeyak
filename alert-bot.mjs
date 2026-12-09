@@ -85,7 +85,7 @@ export function createBot({ api, chatId, rulesPath = RULES, programsPath = PROGR
           if (!setEnabled(rule, want)) { await answer(q.id, '조건을 하나 이상 고른 뒤에 켤 수 있어요.'); return; }
           save();
           await answer(q.id, want ? '켰어요.' : '껐어요.');
-          await show(chat, messageId, view(rule, want ? '다음 수집부터, 지금 맞는 프로그램이 새로 알림으로 와요.' : ''));
+          await show(chat, messageId, view(rule, want ? '다음 수집부터 목록에 처음 등장하는 프로그램 중 조건에 맞는 것을 신규 알림으로 받아요. 이미 본 프로그램은 다시 보내지 않아요. 접수 시작 전 알림은 별도로 받을 수 있어요.' : ''));
           log(`${rule.id} ${want ? '켬' : '끔'}`); return;
         }
         case 'w': {

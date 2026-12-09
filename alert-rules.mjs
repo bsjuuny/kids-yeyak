@@ -123,11 +123,11 @@ export function describeRule(rule) {
 }
 
 export function mainView(rules, programs, now) {
-  const head = '🔔 <b>접수 알림 조건</b>\n각 조건 안의 항목은 <b>모두</b> 맞아야 하고, 조건이 여러 개면 <b>하나라도</b> 맞으면 알려 드려요.';
+  const head = '🔔 <b>접수 알림 조건</b>\n각 조건 안의 항목은 <b>모두</b> 맞아야 하고, 조건이 여러 개면 <b>하나라도</b> 맞으면 알림 대상이에요.\n신규 알림은 첫 실행을 제외하면 목록에 처음 등장한 프로그램 중 켜진 조건에 맞는 것만 보내요. 이미 본 프로그램은 조건이나 접수 상태가 바뀌어도 신규 알림으로 다시 보내지 않아요.';
   const rows = rules.map((r, i) => [btn(`${r.off ? '🔕' : '🔔'} ${i + 1}. ${r.name || '조건'} · 지금 ${countMatches(r, programs, now)}건`, `o:${r.id}`)]);
   rows.push([btn('➕ 새 조건', 'new')]);
   const body = rules.length ? '' : '\n\n아직 조건이 없어요. 새 조건을 만들어 주세요.';
-  return { text: head + body + '\n\n조건을 누르면 고칠 수 있어요. 숫자는 지금 접수예정·접수중 중 맞는 개수예요.', reply_markup: { inline_keyboard: rows } };
+  return { text: head + body + '\n\n조건을 누르면 고칠 수 있어요. 숫자는 지금 접수예정·접수중 중 맞는 개수이며, 신규 알림 수는 아니에요.', reply_markup: { inline_keyboard: rows } };
 }
 
 export function ruleView(rule, programs, now, note = '') {
@@ -136,7 +136,7 @@ export function ruleView(rule, programs, now, note = '') {
   const state = rule.off ? '🔕 꺼짐' : '🔔 켜짐';
   let text = `<b>${esc(rule.name || '조건')}</b>  ${state}\n`;
   text += lines.length ? lines.map((l) => `• ${esc(l)}`).join('\n') : '• (아직 고른 조건이 없어요)';
-  text += `\n\n지금 접수예정·접수중 중 <b>${n}건</b>이 맞아요.`;
+  text += `\n\n지금 접수예정·접수중 중 <b>${n}건</b>이 맞아요. (신규 알림 수는 아니에요.)`;
   if (rule.off && lines.length) text += '\n꺼져 있어서 알림은 가지 않아요. 아래에서 켜 주세요.';
   if (rule.off && !lines.length) text += '\n조건을 하나 이상 고르면 켤 수 있어요.';
   if (note) text += `\n\n${esc(note)}`;
@@ -155,19 +155,20 @@ export function ruleView(rule, programs, now, note = '') {
 
 export function pickView(rule, field, programs, now) {
   const id = rule.id;
-  const cur = new Set(rule[field] ?? []);
+  // age 는 숫자 하나, 구·활동 종류·출처는 배열이다.
+  const cur = new Set(field === 'age' ? [] : (rule[field] ?? []));
   let rows;
   if (field === 'gu') rows = chunk(GU.map((g, i) => btn(`${cur.has(g) ? '✅ ' : ''}${g}`, `v:${id}:gu:${i}`)), 3);
   else if (field === 'kinds') rows = chunk(KINDS.map((k, i) => btn(`${cur.has(k) ? '✅ ' : ''}${k}`, `v:${id}:kinds:${i}`)), 2);
   else if (field === 'src') rows = SRC.map((s, i) => [btn(`${cur.has(s.k) ? '✅ ' : ''}${s.n}`, `v:${id}:src:${i}`)]);
   else rows = chunk(AGES.map((a) => btn(`${rule.age === a ? '✅ ' : ''}만 ${a}세`, `a:${id}:${a}`)), 3);
-  if (field === 'age') rows.push([btn('나이 상관없음', `a:${id}:x`)]);
+  if (field === 'age') rows.push([btn(`${rule.age == null ? '✅ ' : ''}나이 상관없음`, `a:${id}:x`)]);
   else rows.push([btn('모두 지우기', `c:${id}:${field}`)]);
   rows.push([btn('« 완료', `o:${id}`)]);
-  const hint = field === 'age' ? '아이 만 나이를 고르세요. 나이가 적혀 있지 않은 프로그램도 같이 알려 드려요.'
+  const hint = field === 'age' ? '아이 만 나이를 고르세요. 나이가 적혀 있지 않은 프로그램도 조건에 포함돼요.'
     : '해당하는 것을 눌러 켜고 끄세요. 여러 개를 고르면 <b>하나라도</b> 맞으면 돼요.';
   const n = countMatches(rule, programs, now);
-  return { text: `<b>${esc(rule.name || '조건')}</b> · ${FIELD_LABEL[field]} 고르기\n${hint}\n\n지금 ${n}건 해당`, reply_markup: { inline_keyboard: rows } };
+  return { text: `<b>${esc(rule.name || '조건')}</b> · ${FIELD_LABEL[field]} 고르기\n${hint}\n\n지금 ${n}건 해당 (신규 알림 수 아님)`, reply_markup: { inline_keyboard: rows } };
 }
 
 export function askDeleteView(rule) {
