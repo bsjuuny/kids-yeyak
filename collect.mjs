@@ -155,8 +155,13 @@ const stripPlaces = (s) => String(s).replace(/어린이\s*대공원|어린이\s*
 // 반환: { min, max, src: 'num'|'word'|'' } — 모르면 min=max=null
 const NUM = '(\\d{1,2})';
 const SEP = '\\s*(?:~|∼|-|–|부터|에서)\\s*';
+// "미취학 아동은 보호자 동반", "8세 미만 보호자 포함" 은 보호자가 필요한 조건이지 대상 나이가 아니다.
+// 나이를 읽기 전에 그 부분만 지운다("6세 이상 보호자 동반", "36개월 미만 동반가족" 은 대상이라 남긴다).
+const GUARDIAN_NEEDED = /(?:(?:미취학(?:\s*아동)?|영유아|유아|아동|어린이|미성년자|저학년)\s*(?:은|는|의\s*경우|인\s*경우)|(?:(?:만\s*)?\d{1,2}\s*(?:세|살|개월)|초(?:등(?:학교|학생)?)?\s*(?:[1-6]\s*학년)?|중학생|미취학(?:\s*아동)?|영유아|유아)\s*(?:이하|미만|까지)(?:\s*(?:과|및)\s*고령)?\s*(?:은|는|의\s*경우|인\s*경우)?)\s*(?:반드시\s*)?보호자(?!\s*(?:\d\s*인\s*)?(?:동반\s*)?가족)/g;
 function ageRange(text) {
-  const t = text.replace(/\s+/g, ' ');
+  const raw = text.replace(/\s+/g, ' ');
+  const t = raw.replace(GUARDIAN_NEEDED, ' 보호자');
+  const guarded = t !== raw;
   const mins = [], maxs = [];
   const both = (a, b) => { if (a <= b && b <= 19) { mins.push(a); maxs.push(b); } };
   let m;
@@ -193,8 +198,9 @@ function ageRange(text) {
     [/영유아/, 0, 6], [/영아|아기|베이비|돌\s*전후/, 0, 3], [/유아|미취학|유치원|어린이집/, 3, 6],
     [/초등|어린이/, 6, 12], [/청소년/, 12, 18], [/중학생|중학교|중등/, 12, 15], [/고등학생|고등학교|고등부/, 15, 18],
   ];
+  // 보호자 조건을 지운 "가족, 성인, 청소년" 같은 목록은 남은 낱말(청소년)만으로 좁히지 않는다(더 어린 아이도 온다는 조건이었음)
   const hit = W.filter(([re]) => re.test(t));
-  if (hit.length) return { min: Math.min(...hit.map((h) => h[1])), max: Math.max(...hit.map((h) => h[2])), src: 'word' };
+  if (hit.length && !(guarded && /가족/.test(t))) return { min: Math.min(...hit.map((h) => h[1])), max: Math.max(...hit.map((h) => h[2])), src: 'word' };
   return { min: null, max: null, src: '' };
 }
 
@@ -203,6 +209,15 @@ const INDOOR = /키즈카페|박물관|미술관|도서관|과학관|체험관|�
 function indoorOutdoor(text) {
   const o = OUTDOOR.test(text), i = INDOOR.test(text);
   return o && !i ? '야외' : i && !o ? '실내' : o && i ? '실내·야외' : '';
+}
+
+// 학교·학급·기관 단체만 신청하는 예약(가족은 신청할 수 없음). 대상 칸이나 제목이 단체를 말하고 개인·가족은 말하지 않을 때.
+const GROUP_BOOKING = /단체|학급|\(\s*기관\s*\)|(?:어린이집|유치원|유아)\s*기관|기관\s*(?:전용|단위|대상|신청)/;
+// "단체 신청 불가"는 개인만 받는다는 뜻이고, 단체전·단체사진 등은 예약 단위가 아니다
+const GROUP_NOT_BOOKING = /단체\s*(?:신청|예약|관람|접수|참여)?\s*(?:은|는)?\s*(?:불가|제외|금지|안\s*됨|X)|단체\s*(?:전(?!용)|사진|줄넘기|게임|놀이)/g;
+function groupOnly(title, tgt) {
+  const t = `${title} ${tgt}`.replace(GROUP_NOT_BOOKING, ' ');
+  return GROUP_BOOKING.test(t) && !/개인|가족/.test(t);
 }
 
 function toProgram(r) {
@@ -224,6 +239,7 @@ function toProgram(r) {
             : /제한\s*없음|누구나/.test(tgt) && OPEN_OK(r) && !ADULT_ONLY.test(`${tgtN} ${title}`) && !NOT_FOR_KIDS.test(title) ? 'open' : '';
   if (!why) return null;
   if (ADULT_ONLY.test(tgtN) && !KID_STRICT.test(stripPlaces(tgtN))) return null;
+  if (groupOnly(clean(r.SVCNM), tgt)) return null;
   // 제목·대상·상세가 성인 대상을 분명히 말하고, 제목·대상에 아이 낱말("가족" 빼고)이 없으면 뺀다
   const nm = clean(r.SVCNM);
   if ((ADULT_EXPLICIT.test(nm) || ADULT_EXPLICIT.test(tgtN) || /(?<!(?:및|,|·|과|와|\/)\s*)성인\s*대상|참가\s*대상\s*:?\s*성인(?!\s*(?:및|,|·|과|와|\/|\(|또는)\s*(?:가족|어린이|아동|유아|자녀|청소년|초등|부모))/.test(clean(r.DTLCONT)))
@@ -456,7 +472,7 @@ function logChanges(rows) {
 }
 
 // ---------- 실행 ----------
-export { ageRange, indoorOutdoor, toProgram, toCulture, toGwanak, gwanakStatus, sameEvent, clean, weekdays, safeUrl };
+export { ageRange, groupOnly, indoorOutdoor, toProgram, toCulture, toGwanak, gwanakStatus, sameEvent, clean, weekdays, safeUrl };
 async function main() {
   const offline = arg('offline');
   let rows, key = '';
