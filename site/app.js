@@ -268,7 +268,20 @@
     const on = isOn(g, v);
     return `<button type="button" class="chip${on ? ' on' : ''}${!n && !on ? ' zero' : ''}" data-g="${g}" data-v="${esc(v)}" aria-pressed="${on}">${esc(label)}<span class="n">${n}</span></button>`;
   }
+  // 칩을 다시 그리면 초점이 사라진다 — 누른 칩이 어느 것인지 기억했다가 새 칩에 돌려준다
+  function focusKey() {
+    const d = document.activeElement?.dataset;
+    if (d?.v !== undefined && d.g && document.activeElement.classList.contains('chip')) return `.chip[data-g="${CSS.escape(d.g)}"][data-v="${CSS.escape(d.v)}"]`;
+    if (d?.when) return `.chip[data-when="${CSS.escape(d.when)}"]`;
+    if (d?.dist) return `.chip[data-dist="${CSS.escape(d.dist)}"]`;
+    return document.activeElement?.id === 'from' ? '#from' : '';
+  }
   function renderFacets() {
+    const focused = focusKey();
+    drawFacets();
+    if (focused) $(focused)?.focus({ preventScroll: true });
+  }
+  function drawFacets() {
     $('#f-quick').innerHTML = Object.entries(QUICK).map(([k, q]) => chip('quick', k, q.label, countFor('quick', k))).join('');
 
     const sts = STATUS_ORDER.filter((s) => data.some((p) => p._st === s) || st.st.has(s));
@@ -627,13 +640,31 @@
     if (e.target.closest('#showHidden')) { for (const p of data) st.st.add(p._st); return update(); }
     if (e.target.closest('#reset, #emptyReset')) return resetAll();
     if (e.target.closest('#guAll')) { st.gu.clear(); return update(); }
-    if (e.target.closest('#openFilters')) { document.body.classList.add('show-filters'); $('#closeFilters').focus(); return; }
+    if (e.target.closest('#openFilters')) return openFilters();
     if (e.target.closest('#closeFilters, #applyMobile')) closeFilters();
   });
+  // 휴대폰 필터 창은 대화상자처럼: 열려 있는 동안 뒤쪽은 누르거나 초점이 갈 수 없고, Tab 은 창 안에서 돈다
+  function setModal(on) {
+    document.body.classList.toggle('show-filters', on);
+    const box = $('#filters');
+    if (on) { box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); } else { box.removeAttribute('role'); box.removeAttribute('aria-modal'); }
+    for (const sel of ['.top', '.results']) $(sel).inert = on;
+  }
+  function openFilters() {
+    setModal(true);
+    $('#closeFilters').focus();
+  }
+  function trapTab(e) {
+    if (e.key !== 'Tab' || !document.body.classList.contains('show-filters')) return;
+    const items = [...$('#filters').querySelectorAll('button, select, input')].filter((el) => !el.disabled && el.getClientRects().length);
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement);
+    if (at < 0 || (e.shiftKey ? at === 0 : at === items.length - 1)) { e.preventDefault(); items[e.shiftKey ? items.length - 1 : 0].focus(); }
+  }
   // 휴대폰 필터 창을 닫으면 결과 위로, 초점은 "필터" 버튼으로 돌려준다
   function closeFilters() {
     if (!document.body.classList.contains('show-filters')) return;
-    document.body.classList.remove('show-filters');
+    setModal(false);
     $('.toolbar').scrollIntoView({ block: 'start' });
     $('#openFilters').focus({ preventScroll: true });
   }
@@ -677,7 +708,9 @@
     if (st.from && st.from !== '@me' && !guCenter[st.from]) { st.from = ''; st.dist = 0; }
   }
   window.addEventListener('hashchange', () => { fromHash(); sanitize(); render(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeRemind(); closeFilters(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeRemind(); closeFilters(); } trapTab(e); });
+  // 창을 넓히면(가로 보기) 필터가 옆에 늘 보이므로 대화상자 상태를 푼다
+  window.matchMedia('(max-width: 860px)').addEventListener?.('change', (e) => { if (!e.matches) closeFilters(); });
 
 
   // ---------- 목록 최신성 확인 ----------
