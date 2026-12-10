@@ -12,7 +12,13 @@
 | 우리동네키움포털 서울형 키즈카페 프로그램 | 공개 목록 HTML | 재이용 조건 **미확인**. 사실 정보와 원문 링크만 싣는다 |
 | 관악구육아종합지원센터 교육행사 | 공개 목록 HTML | 재이용 조건 **미확인**. 사실 정보와 원문 링크만 싣는다 |
 
-데이터의 이용 조건은 코드와 별개다. 이 저장소의 코드에는 아직 라이선스를 지정하지 않았다.
+## 라이선스
+
+[MIT](LICENSE)는 **이 저장소의 코드에만** 적용한다. 다음은 제외하며 각 제공처의 이용 조건을 따른다.
+
+- 서울시 공공데이터, 우리동네키움포털·관악구육아종합지원센터 등에서 가져온 데이터·사진·설명, 각 기관의 이름·상표
+- 저장소에 들어 있는 제공처 자료: `test/fixtures/`(두 사이트 페이지 일부), `design-ref/*.png`(프로그램 정보가 보이는 화면 캡처), 테스트 코드에 인용한 프로그램 제목·대상 문구
+- 수집 결과(`data/`, `site/data/`)는 저장소에 넣지 않는다
 
 ## 구성
 
@@ -67,7 +73,13 @@ organisation. The user interface is in Korean.
 - [Seoul cultural events](https://data.seoul.go.kr/dataList/OA-15486/S/1/datasetView.do): KOGL Type 1 (attribution).
 - Seoul kids cafe programme list and Gwanak childcare support centre list (public HTML pages): reuse terms **unverified**; only factual fields and a link to the original are shown.
 
-No licence has been chosen for the code yet.
+### Licence
+
+The [MIT licence](LICENSE) covers **only the source code** in this repository. It does not cover Seoul public
+data, or data, photos, descriptions, names and trademarks taken from the Seoul kids cafe portal, the Gwanak
+childcare support centre or any other provider; those remain subject to each provider's terms. This includes the
+provider material committed here: `test/fixtures/` (page excerpts), `design-ref/*.png` (screenshots showing
+programme information) and programme titles quoted in tests. Collected data (`data/`, `site/data/`) is not committed.
 
 ### Run and test
 
