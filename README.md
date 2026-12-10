@@ -1,19 +1,83 @@
-# 아이랑 서울 공공예약
+# 아이랑 서울 공공예약 (kids-yeyak)
 
-서울시 공공서비스예약(서울 열린데이터광장 `tvYeyakCOllect`, 무료)에서 아이·가족 프로그램만 골라
-필터·한 페이지 개수 선택이 되는 정적 페이지로 보여 준다. Cafe24 `/www/kids-yeyak/`.
+서울의 아이·가족 프로그램을 네 곳에서 모아 나이·날짜·지역·활동 종류·접수 상태로 거르는 정적 웹페이지.
+개인이 만든 **비공식 서비스**이며 서울시·자치구·기관과 관계가 없다. [English](#english)
 
-- `collect.mjs` — 전체(약 2,300건) 수집 → 아이 대상만 → `site/data/programs.json`. 원본 응답은 `data/raw/<날짜>.json`(배포 안 함).
-  키 `SEOUL_OPEN_DATA_KEY` 는 금고 `kids-yeyak/.env` 항목. 다시 돌리기: `node collect.mjs --offline data/raw/<날짜>.json`
-- `site/` — `index.html`·`app.js`·`style.css`·`.htaccess`·`data/programs.json` 만 배포(허용 목록은 `scheduler/run-kids-yeyak.mjs`).
-- 필터 상태는 주소 `#` 뒤에 담겨 공유·새로고침해도 유지. 한 페이지 개수·보기 방식·지역은 브라우저에 기억.
-- 접수 상태는 API 값에 접수 시작·마감 시각을 다시 대 보고 고친다(접수중인데 시작 전 → 접수예정).
-- 나이(영아·유아·초등·청소년·가족)는 제목·대상·상세 설명의 낱말로 추정한 것이다.
-- 확인은 로컬 정적 서버에서만(`python -m http.server` in `site/`). 운영 사이트에 반복 접속하지 않는다.
+## 자료 출처 (2026-12-10 확인)
 
-## 화면 최신성 확인
+| 출처 | 받는 방법 | 이용 조건 |
+|---|---|---|
+| [서울시 공공서비스예약 정보](https://www.data.go.kr/data/15134352/openapi.do) | 서울 열린데이터광장 API `tvYeyakCOllect` | 공공데이터포털 표기 "이용허락범위 제한 없음". 이 API 이름과 포털 항목의 대응은 페이지에서 확인하지 못함 |
+| [서울시 문화행사 정보](https://data.seoul.go.kr/dataList/OA-15486/S/1/datasetView.do) | API `culturalEventInfo` | 공공누리 제1유형(출처표시) |
+| 우리동네키움포털 서울형 키즈카페 프로그램 | 공개 목록 HTML | 재이용 조건 **미확인**. 사실 정보와 원문 링크만 싣는다 |
+| 관악구육아종합지원센터 교육행사 | 공개 목록 HTML | 재이용 조건 **미확인**. 사실 정보와 원문 링크만 싣는다 |
 
-- 보이는 화면에서 5분마다, 화면 복귀 시 마지막 요청에서 60초 이상 지났으면 조건부 GET으로 확인. 숨은 탭에서는 확인하지 않는다. ETag 우선, Last-Modified 대체, 검증자가 없으면 브라우저 캐시 재검증을 사용한다.
-- 304 또는 동일한 200 응답은 목록을 다시 그리지 않는다. 마지막 정상 자료 한 건만 유지한다. 실패 시 기존 자료를 표시하고 1·2·4·5분 이상 간격으로 재시도한다(타이머 1분 단위, 요청 제한 15초). 수집 주기는 변경하지 않는다.
-- 수집 시각, 화면 자료 반영 시각, 마지막 성공 확인 시각을 구분한다. 날짜별 남은 자리는 공식 예약 화면에서 확인한다.
-- 테스트: `node --test test/site-refresh.test.mjs` 또는 `node --test test/*.test.mjs`.
+데이터의 이용 조건은 코드와 별개다. 이 저장소의 코드에는 아직 라이선스를 지정하지 않았다.
+
+## 구성
+
+- `collect.mjs` (+ `kium.mjs`, `gwanak.mjs`, `kinds.mjs`): 수집 → 아이·가족 대상만 선별 → `site/data/programs.json`
+- `site/`: 빌드 없는 HTML·CSS·JS. 필터 상태는 주소 `#` 뒤에 담긴다
+- `alert.mjs`, `alert-rules.mjs`, `alert-bot.mjs`: 접수 시작 알림 문구와 조건 편집(보내는 스크립트는 저장소 밖)
+- 정기 실행·업로드 스크립트와 비밀 보관소는 저장소에 없다. 이 저장소만으로는 배포를 재현할 수 없다
+
+## 실행
+
+Node.js(24.14에서 확인, npm 의존성 없음)가 필요하다.
+
+```sh
+# 서울 열린데이터광장에서 발급한 키를 환경변수 SEOUL_OPEN_DATA_KEY 로 준 뒤
+node collect.mjs                               # 네 출처에 실제로 접속한다
+node collect.mjs --offline data/raw/<날짜>.json  # 저장해 둔 원본으로 다시 만들기(접속 없음)
+
+cd site && python -m http.server 8000 --bind 127.0.0.1
+```
+
+수집 원본(`data/`)과 결과(`site/data/`)는 저장소에 넣지 않는다. 새로 받은 저장소에는 자료가 없어 목록이 비어 있다.
+
+## 테스트
+
+```sh
+node --test test/*.test.mjs
+```
+
+외부 접속 없이 돈다.
+
+## 동작과 한계
+
+- 접수 상태는 접수 시작·마감 시각(KST)으로 다시 계산한다
+- 나이·가족 여부·활동 종류는 글에서 짐작한 것이라 틀릴 수 있다. "보호자 동반" 조건은 대상 나이로 읽지 않는다
+- 공공예약의 학교·학급·기관 단체 전용 항목은 제목·대상 글로 알아보고 뺀다(글에 안 적혀 있으면 남는다)
+- 서울 공공예약은 날짜·회차별 남은 자리를 주지 않는다
+- 화면은 5분마다 조건부 GET으로 새 자료를 확인하고, 실패하면 이전 자료를 유지한다
+- 실기기(iPhone·Android)·스크린리더 확인, 사용자 시험, 이용 통계는 없다
+
+---
+
+## English
+
+**kids-yeyak** is a static web page that gathers children's and family programmes in Seoul from four public
+sources and filters them by age, date, district, activity type and booking status. It is an **unofficial,
+personal project** with no affiliation with Seoul Metropolitan Government, district offices or any listed
+organisation. The user interface is in Korean.
+
+### Sources and terms (checked 2026-12-10)
+
+- [Seoul public service reservation data](https://www.data.go.kr/data/15134352/openapi.do): the portal states no restriction on use (the mapping to the API name used here was not confirmed on that page).
+- [Seoul cultural events](https://data.seoul.go.kr/dataList/OA-15486/S/1/datasetView.do): KOGL Type 1 (attribution).
+- Seoul kids cafe programme list and Gwanak childcare support centre list (public HTML pages): reuse terms **unverified**; only factual fields and a link to the original are shown.
+
+No licence has been chosen for the code yet.
+
+### Run and test
+
+Requires Node.js (verified on 24.14, no npm dependencies). Set `SEOUL_OPEN_DATA_KEY`, run `node collect.mjs`
+(this contacts all four sources), then serve `site/` with any static server bound to localhost.
+`node --test test/*.test.mjs` runs offline. Collected data is not committed, and scheduling and upload
+scripts live outside this repository.
+
+### Limitations
+
+Age ranges, family suitability and categories are inferred from free text and can be wrong. Group-only bookings
+are detected from wording only. Remaining seats per date are not available. There has been no real-device or
+screen-reader testing, no user study, and there are no usage statistics.
