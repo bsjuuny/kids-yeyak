@@ -157,3 +157,11 @@ test('24h virtual foreground with 2500 rows, then 8h hidden: bounded requests, t
   assert.equal(h.requests.length,289);assert.equal(h.renders,2);
   h.resume();await flush();assert.equal(h.requests.length,290);assert.equal(h.timers,0);
 });
+
+test('주소의 quick·sort 에 객체 기본 이름(constructor 등)이 와도 목록을 그린다', async () => {
+  for (const hash of ['#quick=constructor', '#quick=toString&sort=constructor', '#sort=__proto__']) {
+    const h = harness(response(200, payload([openRow('a')])), hash);
+    await flush();
+    assert.match(h.node('#items').innerHTML, /테스트 a/, hash);
+  }
+});

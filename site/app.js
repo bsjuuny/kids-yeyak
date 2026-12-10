@@ -239,7 +239,7 @@
     if (![...p.keys()].length) return;
     st.q = p.get('q') || '';
     for (const k of SETS) st[k] = new Set(p.get(k) ? p.get(k).split(',') : []);
-    st.quick = new Set([...st.quick].filter((v) => QUICK[v]));
+    st.quick = new Set([...st.quick].filter((v) => Object.hasOwn(QUICK, v)));
     st.st = p.has('st') ? new Set(p.get('st') === '-' ? [] : p.get('st').split(',')) : new Set(DEFAULT_ST);
     st.free = ['free', 'paid'].includes(p.get('free')) ? p.get('free') : '';
     st.age = okAge(p.get('age')) ? p.get('age') : '';
@@ -250,7 +250,7 @@
     const from = p.get('from') || '';
     st.dist = from && from !== '@me' && DISTS.includes(Number(p.get('dist'))) ? Number(p.get('dist')) : 0;
     if (st.dist) st.from = from;
-    st.sort = sorters[p.get('sort')] ? p.get('sort') : 'deadline';
+    st.sort = Object.hasOwn(sorters, p.get('sort')) ? p.get('sort') : 'deadline';
     // size 가 없으면 Number(null)=0 이 "전체"가 되던 것 — 있을 때만 읽는다
     if (p.has('size')) { const size = Number(p.get('size')); if (SIZES.includes(size)) st.size = size; }
     st.page = Math.max(1, Number(p.get('page')) || 1);
