@@ -548,7 +548,11 @@ details p { margin: 4px 0 0; }
 .pager button.cur { border-color: var(--ink); background: var(--ink); color: #fff; }
 .pager button:disabled { opacity: .42; cursor: default; }
 .pager .gap { padding: 8px 2px; color: var(--muted); }
-.foot { margin-top: 25px; color: var(--muted); font-size: 13px; }
+.foot { margin-top: 25px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.foot h2 { margin: 14px 0 4px; font-size: 13px; color: var(--ink); }
+.foot h2 span { font-weight: 500; color: var(--muted); }
+.foot ul { margin: 0; padding-left: 18px; }
+.foot li { margin: 4px 0; }
 
 .small-note { color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .dist-from { margin-bottom: 9px; }
