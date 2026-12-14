@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fetchKidsCafePrograms, toKiumProgram } from './kium.mjs';
 import { kindsOf } from './kinds.mjs';
+import { fetchHubPrograms, toHubProgram } from './hub.mjs';
 import { fetchGwanak, BASE as GWANAK_BASE } from './gwanak.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -485,8 +486,8 @@ async function main() {
     fs.writeFileSync(path.join(root, 'data', 'raw', `${TODAY}.json`), JSON.stringify(rows));
     // 원본은 14일치만
     for (const f of fs.readdirSync(path.join(root, 'data', 'raw'))) {
-      const d = f.replace(/^(kium|culture|gwanak)-/, '').slice(0, 10);
-      if (/^((kium|culture|gwanak)-)?\d{4}-\d{2}-\d{2}\.json$/.test(f) && d < new Date(Date.now() + 9 * 3600000 - 14 * 86400000).toISOString().slice(0, 10)) fs.rmSync(path.join(root, 'data', 'raw', f));
+      const d = f.replace(/^(kium|culture|gwanak|hub)-/, '').slice(0, 10);
+      if (/^((kium|culture|gwanak|hub)-)?\d{4}-\d{2}-\d{2}\.json$/.test(f) && d < new Date(Date.now() + 9 * 3600000 - 14 * 86400000).toISOString().slice(0, 10)) fs.rmSync(path.join(root, 'data', 'raw', f));
     }
     logChanges(rows);
   }
@@ -584,6 +585,30 @@ async function main() {
     sources.gwanak = { at: prevOut?.sources?.gwanak?.at ?? '', stale: true };
   }
   programs.push(...gwanak);
+  // 거점형 키움센터 프로그램(키움포털 공개 목록). 실패해도 전체는 계속, 지난번 것을 쓴다.
+  const hubRaw = path.join(root, 'data', 'raw', `hub-${rawDay}.json`);
+  let hub = [];
+  sources.hub = { at: nowStr };
+  try {
+    let hRows;
+    if (offline) {
+      if (!fs.existsSync(hubRaw)) throw new Error(`오프라인인데 ${path.basename(hubRaw)} 없음`);
+      hRows = JSON.parse(fs.readFileSync(hubRaw, 'utf8'));
+      sources.hub.at = kstStr(fs.statSync(hubRaw).mtimeMs);
+    } else {
+      const r = await fetchHubPrograms();
+      hRows = r.rows;
+      fs.writeFileSync(hubRaw, JSON.stringify(hRows));
+      console.log(`  거점형 키움센터 요청 ${r.requests}번 (접수예정·접수중 ${hRows.length}건)`);
+    }
+    hub = hRows.map(toHubProgram).filter(Boolean);
+    console.log(`  거점형 키움센터 아이·가족 프로그램 ${hub.length}개`);
+  } catch (e) {
+    console.error(`[kids-yeyak] 거점형 키움센터 수집 실패: ${e.message} — 지난번 것을 씀`);
+    hub = (prevOut?.programs ?? []).filter((p) => p.src === 'hub' && p.useTo >= TODAY);
+    sources.hub = { at: prevOut?.sources?.hub?.at ?? '', stale: true };
+  }
+  programs.push(...hub);
 
   // 출처가 다른 같은 행사(공공예약에도 있는 문화행사)는 예약 쪽만 남긴다 — 접수 시각·예약 링크가 있는 쪽이 쓸모 있다.
   // 같은 출처 안의 같은 제목(키움의 시간대별 회차 등)은 건드리지 않는다.

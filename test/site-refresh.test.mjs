@@ -195,3 +195,19 @@ test('public-booking kids cafe written as an address counts as the same branch',
     assert.match(items,/테스트 A/);
   }
 });
+
+test('"이번 주중" 은 오늘부터 금요일까지, 주말에는 다음 주 월~금', async () => {
+  const rows = [['fri', '2026-12-04'], ['sat', '2026-12-05'], ['mon', '2026-12-07']]
+    .map(([id, day]) => openRow(id, { useFrom: day, useTo: day }));
+  const h = harness(response(200, payload(rows)), '#when=weekday&size=24'); // 12/3(목)
+  await flush();
+  assert.match(h.node('#items').innerHTML, /테스트 fri/);
+  assert.doesNotMatch(h.node('#items').innerHTML, /테스트 (sat|mon)/);
+  assert.match(h.node('#f-when').innerHTML, /이번 주중 12\/3~12\/4/);
+  h.queue.push(response(304));
+  h.resume(2 * 86400000); // 12/5(토)
+  await flush();
+  assert.match(h.node('#f-when').innerHTML, /다음 주중 12\/7~12\/11/);
+  assert.match(h.node('#items').innerHTML, /테스트 mon/);
+  assert.doesNotMatch(h.node('#items').innerHTML, /테스트 (fri|sat)/);
+});

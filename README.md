@@ -1,15 +1,16 @@
 # 아이랑 서울 공공예약 (kids-yeyak)
 
-서울의 아이·가족 프로그램을 네 곳에서 모아 나이·날짜·지역·활동 종류·접수 상태로 거르는 정적 웹페이지.
+서울의 아이·가족 프로그램을 다섯 곳에서 모아 나이·날짜·지역·활동 종류·접수 상태로 거르는 정적 웹페이지.
 개인이 만든 **비공식 서비스**이며 서울시·자치구·기관과 관계가 없다. [English](#english)
 
-## 자료 출처 (2026-12-10 확인)
+## 자료 출처 (2026-12-14 확인)
 
 | 출처 | 받는 방법 | 이용 조건 |
 |---|---|---|
 | [서울시 공공서비스예약 정보](https://www.data.go.kr/data/15134352/openapi.do) | 서울 열린데이터광장 API `tvYeyakCOllect` | 공공데이터포털 표기 "이용허락범위 제한 없음". 이 API 이름과 포털 항목의 대응은 페이지에서 확인하지 못함 |
 | [서울시 문화행사 정보](https://data.seoul.go.kr/dataList/OA-15486/S/1/datasetView.do) | API `culturalEventInfo` | 공공누리 제1유형(출처표시) |
 | 우리동네키움포털 서울형 키즈카페 프로그램 | 공개 목록 HTML | 재이용 조건 **미확인**. 사실 정보와 원문 링크만 싣는다 |
+| 우리동네키움포털 거점형 키움센터 프로그램 | 공개 목록 HTML | 재이용 조건 **미확인**. 사실 정보와 원문 링크만 싣고, 종사자·양육자 전용은 뺀다 |
 | 관악구육아종합지원센터 교육행사 | 공개 목록 HTML | 재이용 조건 **미확인**. 사실 정보와 원문 링크만 싣는다 |
 
 ## 라이선스
@@ -22,7 +23,7 @@
 
 ## 구성
 
-- `collect.mjs` (+ `kium.mjs`, `gwanak.mjs`, `kinds.mjs`): 수집 → 아이·가족 대상만 선별 → `site/data/programs.json`
+- `collect.mjs` (+ `kium.mjs`, `hub.mjs`, `gwanak.mjs`, `kinds.mjs`): 수집 → 아이·가족 대상만 선별 → `site/data/programs.json`
 - `site/`: 빌드 없는 HTML·CSS·JS. 필터 상태는 주소 `#` 뒤에 담긴다
 - `alert.mjs`, `alert-rules.mjs`, `alert-bot.mjs`: 접수 시작 알림 문구와 조건 편집(보내는 스크립트는 저장소 밖)
 - 정기 실행·업로드 스크립트와 비밀 보관소는 저장소에 없다. 이 저장소만으로는 배포를 재현할 수 없다
@@ -33,7 +34,7 @@ Node.js(24.14에서 확인, npm 의존성 없음)가 필요하다.
 
 ```sh
 # 서울 열린데이터광장에서 발급한 키를 환경변수 SEOUL_OPEN_DATA_KEY 로 준 뒤
-node collect.mjs                               # 네 출처에 실제로 접속한다
+node collect.mjs                               # 다섯 출처에 실제로 접속한다
 node collect.mjs --offline data/raw/<날짜>.json  # 저장해 둔 원본으로 다시 만들기(접속 없음)
 
 cd site && python -m http.server 8000 --bind 127.0.0.1
@@ -62,7 +63,7 @@ node --test test/*.test.mjs
 
 ## English
 
-**kids-yeyak** is a static web page that gathers children's and family programmes in Seoul from four public
+**kids-yeyak** is a static web page that gathers children's and family programmes in Seoul from five public
 sources and filters them by age, date, district, activity type and booking status. It is an **unofficial,
 personal project** with no affiliation with Seoul Metropolitan Government, district offices or any listed
 organisation. The user interface is in Korean.
@@ -71,7 +72,7 @@ organisation. The user interface is in Korean.
 
 - [Seoul public service reservation data](https://www.data.go.kr/data/15134352/openapi.do): the portal states no restriction on use (the mapping to the API name used here was not confirmed on that page).
 - [Seoul cultural events](https://data.seoul.go.kr/dataList/OA-15486/S/1/datasetView.do): KOGL Type 1 (attribution).
-- Seoul kids cafe programme list and Gwanak childcare support centre list (public HTML pages): reuse terms **unverified**; only factual fields and a link to the original are shown.
+- Seoul kids cafe programme list, hub Kium centre programme list and Gwanak childcare support centre list (public HTML pages): reuse terms **unverified**; only factual fields and a link to the original are shown.
 
 ### Licence
 
@@ -84,7 +85,7 @@ programme information) and programme titles quoted in tests. Collected data (`da
 ### Run and test
 
 Requires Node.js (verified on 24.14, no npm dependencies). Set `SEOUL_OPEN_DATA_KEY`, run `node collect.mjs`
-(this contacts all four sources), then serve `site/` with any static server bound to localhost.
+(this contacts all five sources), then serve `site/` with any static server bound to localhost.
 `node --test test/*.test.mjs` runs offline. Collected data is not committed, and scheduling and upload
 scripts live outside this repository.
 

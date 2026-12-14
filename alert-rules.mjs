@@ -12,6 +12,7 @@ export const SRC = [
   { k: 'yeyak', n: '서울시 공공서비스예약' },
   { k: 'kium', n: '키움 키즈카페 프로그램' },
   { k: 'gwanak', n: '관악구 육아종합지원센터' },
+  { k: 'hub', n: '거점형 키움센터' },
 ];
 export const AGES = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 export const KINDS = KIND_NAMES;

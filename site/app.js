@@ -70,14 +70,23 @@
     const a = addDays(sat, offsetWeeks * 7), b = addDays(a, 1);
     return [offsetWeeks === 0 && d === 0 ? t : a, b];
   }
+  // 주중 = 월~금(공휴일은 따지지 않음). 오늘부터 금요일까지, 주말에는 다음 주 월~금
+  function weekdayRange() {
+    const t = kstDate();
+    const d = dow(t);
+    if (d >= 1 && d <= 5) return [t, addDays(t, 5 - d)];
+    const mon = addDays(t, d === 0 ? 1 : 2);
+    return [mon, addDays(mon, 4)];
+  }
+  const isWeekendToday = () => [0, 6].includes(dow(kstDate()));
   let rangeDay = null, ranges = {};
   function whenRange(w) {
     if (!w) return null;
-    if (w === 'today' || w === 'weekend' || w === 'nextweekend') {
+    if (w === 'today' || w === 'weekday' || w === 'weekend' || w === 'nextweekend') {
       // 한국 날짜 기준으로 하루에 최대 3개 범위만 저장한다.
       const day = Math.floor((Date.now() + 9 * 3600000) / DAY);
       if (rangeDay !== day) { rangeDay = day; ranges = {}; }
-      return ranges[w] ||= w === 'today' ? [kstDate(), kstDate()] : weekend(w === 'weekend' ? 0 : 1);
+      return ranges[w] ||= w === 'today' ? [kstDate(), kstDate()] : w === 'weekday' ? weekdayRange() : weekend(w === 'weekend' ? 0 : 1);
     }
     if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return [w, w];
     return null;
@@ -86,7 +95,8 @@
     const r = whenRange(w);
     if (!r) return '';
     const span = r[0] === r[1] ? md(r[0]) : `${md(r[0])}~${md(r[1])}`;
-    return { today: '오늘', weekend: '이번 주말', nextweekend: '다음 주말' }[w] ? `${{ today: '오늘', weekend: '이번 주말', nextweekend: '다음 주말' }[w]} ${span}` : span;
+    const name = { today: '오늘', weekday: isWeekendToday() ? '다음 주중' : '이번 주중', weekend: '이번 주말', nextweekend: '다음 주말' }[w];
+    return name ? `${name} ${span}` : span;
   };
 
   // ---------- 상태 ----------
@@ -156,13 +166,14 @@
     lang: { label: '원어민·외국어 수업', test: (p) => !!p.lang },
     culture: { label: '공연·행사', test: (p) => p.src === 'culture' },
     gwanak: { label: '관악 육아종합지원센터', test: (p) => p.src === 'gwanak' },
+    hub: { label: '거점형 키움센터', test: (p) => p.src === 'hub' },
     fav: { label: '★ 찜한 것', test: (p) => favs.has(p.id) },
   };
   const GROUP_TEST = {
     quick: (v, p) => QUICK[v].test(p),
     st: (v, p) => p._st === v,
     io: (v, p) => (p.io || '').includes(v),
-    free: (v, p) => (v === 'free') === p.free,
+    free: (v, p) => !p.payUnknown && (v === 'free') === p.free,
     with: (v, p) => v === 'family' && p.family,
     kind: (v, p) => (p.kinds || []).includes(v),
     gu: (v, p) => p.gu === v,
@@ -345,7 +356,7 @@
     $('#ageUnknownN').textContent = `${data.filter((p) => p.aMin == null && match(p, 'age')).length}`;
 
     // 이용 날짜
-    const whens = ['today', 'weekend', 'nextweekend'];
+    const whens = ['today', 'weekday', 'weekend', 'nextweekend'];
     $('#f-when').innerHTML = whens.map((w) => {
       const on = st.when === w;
       const saved = st.when; st.when = w; const n = data.filter((p) => match(p)).length; st.when = saved;
@@ -546,6 +557,7 @@
       p.src === 'kium' && '<span class="tagx">키즈카페 프로그램</span>',
       p.src === 'culture' && '<span class="tagx">서울시 문화행사</span>',
       p.src === 'gwanak' && '<span class="tagx">관악구육아종합지원센터</span>',
+      p.src === 'hub' && '<span class="tagx">거점형 키움센터</span>',
       p.lang && '<span class="tagx">원어민·외국어</span>',
       p._km != null && origin() ? `<span class="tagx">${p._km < 1 ? `${Math.round(p._km * 1000)}m` : `${p._km.toFixed(1)}km`}</span>` : '',
     ].filter(Boolean).join('');
@@ -829,11 +841,11 @@
     for (const p of next) if (p.lat && p.lng && p.gu !== '기타') (byGu[p.gu] ||= []).push(p);
     for (const [g, ps] of Object.entries(byGu)) centers[g] = { lat: med(ps.map((p) => p.lat)), lng: med(ps.map((p) => p.lng)) };
     const src = j.sources || {};
-    const NAMES = { seoul: '서울시 공공예약', kium: '키즈카페 프로그램', culture: '서울시 문화행사', gwanak: '관악구육아종합지원센터' };
+    const NAMES = { seoul: '서울시 공공예약', kium: '키즈카페 프로그램', culture: '서울시 문화행사', gwanak: '관악구육아종합지원센터', hub: '거점형 키움센터' };
     const stale = Object.keys(NAMES).filter((k) => src[k] && src[k].stale);
     let collected = '서울시 공공예약 수집 ' + j.updatedAt;
     if (stale.length) collected += ` (${stale.map((k) => `${NAMES[k]} 자료는 ${src[k].at || '이전'} 수집분`).join(', ')})`;
-    const counts = { seoul: 0, kium: 0, culture: 0, gwanak: 0 };
+    const counts = { seoul: 0, kium: 0, culture: 0, gwanak: 0, hub: 0 };
     for (const p of next) counts[Object.prototype.hasOwnProperty.call(counts, p.src) ? p.src : 'seoul']++;
     const sourceTimes = Object.keys(NAMES).filter((k) => src[k] || counts[k])
       .map((k) => `${NAMES[k]} ${counts[k]}개 · ${src[k] && src[k].at ? `${src[k].at} 수집` : '수집 시각 모름'}${src[k] && src[k].stale ? '(지난번 자료)' : ''}`).join(' / ');

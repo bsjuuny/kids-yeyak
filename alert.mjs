@@ -40,7 +40,7 @@ export function liveStatus(p, now) {
 // ---- 조건 ----
 // 규칙 하나 안의 조건은 모두 만족(AND), 한 조건 안의 값들은 하나라도(OR). 빈 조건은 무시.
 //   q: ["숲", "서울식물원"]  제목·장소·요약에 들어 있는 낱말
-//   src: ["gwanak"]  출처(yeyak 공공예약, kium 키즈카페 프로그램, gwanak 관악구육아종합지원센터)
+//   src: ["gwanak"]  출처(yeyak 공공예약, kium 키즈카페 프로그램, gwanak 관악구육아종합지원센터, hub 거점형 키움센터)
 //   gu: ["관악구"], kinds: ["숲·자연·생태"], age: 5(만 나이, 나이 모르는 것도 포함), free: true, lang: true
 //   exclude: ["단체"]  제목에 있으면 뺌
 //   cafe: true  키즈카페 놀이 회차 예약(매주 새로 열림)도 받기 — 기본은 빼서 같은 알림이 매주 오지 않게
