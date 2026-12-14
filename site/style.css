@@ -766,3 +766,13 @@ details p { margin: 4px 0 0; }
 }
 .seatnote { color: var(--muted); font-size: 12.5px; }
 p.seatnote { margin: 6px 0 0; line-height: 1.4; }
+
+/* 내 지점 */
+button.pin { min-height: 40px; padding: 4px 6px; white-space: nowrap; }
+@media (max-width: 860px) {
+  /* 한 줄로 자르는 장소·설명 줄에서도 저장 버튼이 잘리지 않게 줄바꿈을 허용 */
+  .card.compact .place, .row .meta { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+}
+#myPlaces { margin-top: 9px; }
+#myPlaces:empty { display: none; }
+#placeAdd { width: 100%; min-width: 0; }

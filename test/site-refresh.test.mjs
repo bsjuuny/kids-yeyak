@@ -165,3 +165,33 @@ test('주소의 quick·sort 에 객체 기본 이름(constructor 등)이 와도 
     assert.match(h.node('#items').innerHTML, /테스트 a/, hash);
   }
 });
+
+test('saved places filter the list and survive a shared link; never written to the address',async()=>{
+  const rows=[openRow('A',{place:'키즈카페 가점'}),openRow('B',{place:'키즈카페 나점'})];
+  const saved={places:['관악구|키즈카페 가점'],mine:true};
+  const h=harness(response(200,payload(rows)),'',saved);await flush();
+  assert.match(h.node('#items').innerHTML,/테스트 A/);assert.doesNotMatch(h.node('#items').innerHTML,/테스트 B/);
+  assert.match(h.location.hash,/quick=mine/);
+  assert.doesNotMatch(decodeURIComponent(h.location.hash),/가점/);
+  const other=harness(response(200,payload(rows)),'#size=24',saved);await flush();
+  assert.match(other.node('#items').innerHTML,/테스트 B/);
+  const store=JSON.parse(other.store['kidsYeyak.v1']);
+  assert.deepEqual(store.places,saved.places);assert.equal(store.mine,true);
+});
+test('"내 지점만" without saved places is ignored',async()=>{
+  const h=harness(response(200,payload([openRow('A')])),'#quick=mine&size=24');await flush();
+  assert.match(h.node('#items').innerHTML,/테스트 A/);
+  assert.doesNotMatch(h.node('#f-quick').innerHTML,/내 지점만/);
+});
+
+test('public-booking kids cafe written as an address counts as the same branch',async()=>{
+  const at={lat:37.5,lng:126.9};
+  const rows=[openRow('A',{src:'kium',place:'키즈카페 가점',...at}),openRow('B',{place:'서울특별시 관악구 어딘가로 1',...at}),
+    openRow('C',{place:'서울특별시 관악구 먼길 2',lat:37.51,lng:126.9})];
+  for(const key of ['관악구|키즈카페 가점','관악구|서울특별시 관악구 어딘가로 1']){
+    const h=harness(response(200,payload(rows)),'',{places:[key],mine:true});await flush();
+    const items=h.node('#items').innerHTML;
+    assert.match(items,/테스트 B/);assert.doesNotMatch(items,/테스트 C/);
+    assert.match(items,/테스트 A/);
+  }
+});

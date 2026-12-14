@@ -17,6 +17,34 @@
 
   let data = [];
   let favs = new Set();
+  // 내 지점: 이 기기에만 저장(주소에 넣지 않아 공유 링크를 열어도 지워지지 않음)
+  let myPlaces = new Set();
+  let onlyMine = false; // "내 지점만"을 켠 채로 둘지 — 사용자가 직접 켜고 끌 때만 바뀐다
+  // 지점 = 구 + 장소. 관악 센터는 방 이름이 장소에 붙어 와서 하나로 묶는다
+  const ownKey = (p) => `${p.gu}|${p.src === 'gwanak' ? '관악구육아종합지원센터' : p.place}`;
+  // 서울 공공예약의 키즈카페는 장소 칸에 주소가 오고 지점명은 제목에 있다. 키움 지점과 이름(띄어쓰기·괄호 설명 무시)이
+  // 같거나 같은 자리(50m 안)면 그 지점으로, 없으면 제목을 지점명으로 쓴다.
+  // _keys[0] 이 대표 키, 주소 키도 남겨 두어 예전에 저장한 것이 풀리지 않게 한다
+  const branchName = (s) => s.normalize('NFKC').split('(')[0].replace(/\s/g, '');
+  function setPlaceKeys(rows) {
+    const branches = rows.filter((p) => p.src === 'kium');
+    for (const p of rows) {
+      const own = ownKey(p);
+      p._keys = [own];
+      if (p.src || !/^서울(특별)?시 /.test(p.place)) continue;
+      const titled = /^서울형\s?키즈카페/.test(p.t);
+      const b = branches.find((x) => x.gu === p.gu && titled && branchName(x.place) === branchName(p.t))
+        || branches.find((x) => x.gu === p.gu && p.lat && p.lng && x.lat && x.lng && km(x, p) < 0.05);
+      if (b) p._keys = [ownKey(b), own];
+      else if (titled) p._keys = [`${p.gu}|${p.t.trim()}`, own];
+    }
+    // 주소 키는 같은 지점의 모든 줄(키움 포함)이 함께 가진다 — 주소로 저장해 둔 것도 지점 전체에 통하게
+    const alias = new Map();
+    for (const p of rows) if (p._keys.length > 1) alias.set(p._keys[0], (alias.get(p._keys[0]) || new Set()).add(p._keys[1]));
+    for (const p of rows) if (alias.has(p._keys[0])) p._keys = [p._keys[0], ...alias.get(p._keys[0])];
+  }
+  const saved = (p) => p._keys.some((k) => myPlaces.has(k));
+  const placeLabel = (k) => k.slice(k.indexOf('|') + 1);
   let geo = null; // 내 위치(주소·저장소에 남기지 않음)
   const st = {
     q: '', quick: new Set(), st: new Set(DEFAULT_ST), io: new Set(), free: '', with: new Set(), kind: new Set(), gu: new Set(),
@@ -121,6 +149,7 @@
 
   // ---------- 거르기 ----------
   const QUICK = {
+    mine: { label: '📍 내 지점만', test: (p) => saved(p) },
     soon: { label: '마감 임박 (3일 안)', test: (p) => p._st === '접수중' && p._to - Date.now() <= 3 * DAY },
     opening: { label: '곧 접수 시작 (7일 안)', test: (p) => p._st === '접수예정' && p._from - Date.now() <= 7 * DAY },
     new: { label: '최근 접수 시작 (7일)', test: (p) => p._from <= Date.now() && Date.now() - p._from <= 7 * DAY },
@@ -199,7 +228,7 @@
   const okAge = (v) => typeof v === 'string' && /^\d{1,2}$/.test(v) && +v <= 18;
   const LS = 'kidsYeyak.v1';
   function saveLocal() {
-    try { localStorage.setItem(LS, JSON.stringify({ size: st.size, view: st.view, img: st.img, gu: [...st.gu], age: st.age, from: st.from === '@me' ? '' : st.from, favs: [...favs] })); } catch {}
+    try { localStorage.setItem(LS, JSON.stringify({ size: st.size, view: st.view, img: st.img, gu: [...st.gu], age: st.age, from: st.from === '@me' ? '' : st.from, favs: [...favs], places: [...myPlaces], mine: onlyMine })); } catch {}
   }
   function loadLocal() {
     try {
@@ -211,6 +240,9 @@
       if (okAge(v.age)) st.age = v.age;
       if (typeof v.from === 'string') st.from = v.from;
       if (Array.isArray(v.favs)) favs = new Set(v.favs);
+      if (Array.isArray(v.places)) myPlaces = new Set(v.places.filter((k) => typeof k === 'string'));
+      onlyMine = v.mine === true && myPlaces.size > 0;
+      if (onlyMine) st.quick.add('mine');
     } catch {}
   }
   const SETS = ['quick', 'io', 'with', 'kind', 'gu'];
@@ -282,7 +314,7 @@
     if (focused) $(focused)?.focus({ preventScroll: true });
   }
   function drawFacets() {
-    $('#f-quick').innerHTML = Object.entries(QUICK).map(([k, q]) => chip('quick', k, q.label, countFor('quick', k))).join('');
+    $('#f-quick').innerHTML = Object.entries(QUICK).filter(([k]) => k !== 'mine' || myPlaces.size).map(([k, q]) => chip('quick', k, q.label, countFor('quick', k))).join('');
 
     const sts = STATUS_ORDER.filter((s) => data.some((p) => p._st === s) || st.st.has(s));
     $('#f-st').innerHTML = sts.map((s) => chip('st', s, s, countFor('st', s))).join('');
@@ -370,6 +402,43 @@
     $('#activeFilters').innerHTML = tags.join('');
     const n = tags.length + ([...st.st].join(',') !== DEFAULT_ST.join(',') ? 1 : 0);
     $('#activeCount').textContent = n ? `(${n})` : '';
+  }
+
+  // ---------- 내 지점 ----------
+  let placeKeys = new Map(); // 화면에 보이는 이름 → 지점 키(자료에 있는 것만)
+  // 내용이 같으면 다시 쓰지 않는다 — 주기적 갱신 때 열린 자동완성·칩 초점이 사라지지 않게
+  const lastHtml = {};
+  const setHtml = (sel, html) => { if (lastHtml[sel] !== html) $(sel).innerHTML = lastHtml[sel] = html; };
+  function renderPlaces() {
+    const all = [...new Set(data.map((p) => p._keys[0]))];
+    placeKeys = new Map(all.map((k) => [`${placeLabel(k)} (${k.slice(0, k.indexOf('|'))})`, k]));
+    setHtml('#placeList', [...placeKeys.keys()].sort((a, b) => a.localeCompare(b, 'ko')).map((n) => `<option value="${esc(n)}"></option>`).join(''));
+    setHtml('#myPlaces', [...myPlaces].map((k) => `<button type="button" class="chip on" data-pin="${esc(k)}" aria-label="${esc(placeLabel(k))} 저장 해제">${esc(placeLabel(k))} ×</button>`).join(''));
+  }
+  function setPlaces(keys, on) {
+    for (const k of keys) on ? myPlaces.add(k) : myPlaces.delete(k);
+    if (!myPlaces.size) { st.quick.delete('mine'); onlyMine = false; }
+    render();
+  }
+  // 누른 뒤 화면을 다시 그리면 초점이 사라지므로 같은 자리(없으면 가까운 곳)로 돌려준다
+  function onPin(btn) {
+    const { pin, pid } = btn.dataset;
+    const p = pid && data.find((x) => x.id === pid);
+    if (p) setPlaces(saved(p) ? p._keys : [p._keys[0]], !saved(p));
+    else setPlaces([pin], false);
+    const next = p ? $(`.pin[data-pid="${CSS.escape(pid)}"]`) : $('#myPlaces button');
+    (next || $(p ? '#items a, #emptyReset' : '#placeAdd'))?.focus({ preventScroll: true });
+  }
+  function pinBtn(p) {
+    const on = saved(p);
+    return `<button type="button" class="link small pin" data-pin="${esc(p._keys[0])}" data-pid="${esc(p.id)}" aria-pressed="${on}">${on ? '📍 내 지점' : '+ 지점 저장'}</button>`;
+  }
+  // 목록에서 고르면 바로 저장(휴대폰은 change 가 늦게 올 수 있어 input 으로도 받는다)
+  function addTyped(input) {
+    const k = placeKeys.get(input.value);
+    if (!k) return;
+    input.value = '';
+    setPlaces([k], true);
   }
 
   // ---------- 결과 ----------
@@ -487,7 +556,7 @@
         <span class="badge ${b.cls}">${esc(b.text)}</span>
         <div class="row-main">
           <a class="title" href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${esc(p.t)}</a>
-          <div class="meta">${esc(p.gu)} · ${esc(p.place)} · ${esc(kindLabel(p))} · ${p.free ? '무료' : esc(p.pay)} ${tags}</div>
+          <div class="meta">${esc(p.gu)} · ${esc(p.place)} ${pinBtn(p)} · ${esc(kindLabel(p))} · ${p.free ? '무료' : esc(p.pay)} ${tags}</div>
         </div>
         <div class="row-dates"><span>${p.src === 'culture' ? '예매' : '접수'} ${esc(rcpt)}</span><span>이용 ${esc(period)}</span>${seatNote(p) ? '<span class="seatnote">남은 자리는 공식 예약에서</span>' : ''}</div>
         ${remindBtn(p, true)}${star}
@@ -499,7 +568,7 @@
       <div class="body">
         <div class="kicker">${esc(kindLabel(p))} · ${esc(p.gu)}</div>
         <h3><a href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${esc(p.t)}</a></h3>
-        <p class="place">${esc(p.place)}</p>
+        <p class="place">${esc(p.place)} ${pinBtn(p)}</p>
         <div class="ages">${tags}</div>
         <dl>
           <div><dt>${p.src === 'culture' ? '예매' : '접수'}</dt><dd>${esc(rcpt) || '-'}</dd></div>
@@ -519,7 +588,7 @@
       <div class="body">
         <div class="kicker">${esc(kindLabel(p))} · ${esc(p.gu)}</div>
         <h3><a href="${esc(safeUrl(p.url) || '#')}" target="_blank" rel="noopener noreferrer">${esc(p.t)}</a></h3>
-        <p class="place">${esc(p.place)}</p>
+        <p class="place">${esc(p.place)} ${pinBtn(p)}</p>
         <div class="ages">${tags}</div>
         <dl>
           <div><dt>${p.src === 'culture' ? '예매' : '접수'}</dt><dd>${esc(rcpt) || '-'}</dd></div>
@@ -569,6 +638,7 @@
       : `<div class="empty"><p>조건에 맞는 프로그램이 없어요.</p><button type="button" class="primary" id="emptyReset">필터 모두 지우기</button></div>`;
     renderPager(pages);
     renderFacets();
+    renderPlaces();
     renderActive();
     renderHidden(list.length);
     if (!qTimer) $('#q').value = st.q;
@@ -583,6 +653,7 @@
   const update = () => { st.page = 1; render(); };
 
   function clearTag(g, v) {
+    if (g === 'quick' && v === 'mine') onlyMine = false;
     if (g === 'q') st.q = '';
     else if (g === 'age') st.age = '';
     else if (g === 'when') st.when = '';
@@ -594,9 +665,11 @@
   function toggle(g, v) {
     if (g === 'free') st.free = st.free === v ? '' : v;
     else st[g].has(v) ? st[g].delete(v) : st[g].add(v);
+    if (g === 'quick' && v === 'mine') onlyMine = st.quick.has('mine');
     update();
   }
   function resetAll() {
+    onlyMine = false; // 저장한 지점 목록은 남긴다
     Object.assign(st, { q: '', quick: new Set(), st: new Set(DEFAULT_ST), io: new Set(), free: '', with: new Set(), kind: new Set(), gu: new Set(), age: '', ageUnknown: true, open: true, when: '', dist: 0 });
     update();
   }
@@ -619,6 +692,8 @@
     if (w) { st.when = st.when === w.dataset.when ? '' : w.dataset.when; return update(); }
     const d = e.target.closest('.chip[data-dist]');
     if (d && !d.disabled) { const v = Number(d.dataset.dist); st.dist = st.dist === v ? 0 : v; return update(); }
+    const pin = e.target.closest('[data-pin]');
+    if (pin) return onPin(pin);
     const rb = e.target.closest('.remind');
     if (rb) return openRemind(rb);
     const ic = e.target.closest('[data-ics]');
@@ -670,6 +745,7 @@
   }
   document.addEventListener('change', (e) => {
     const t = e.target;
+    if (t.id === 'placeAdd') return addTyped(t);
     if (t.id === 'age') { st.age = t.value; return update(); }
     if (t.id === 'open') { st.open = t.checked; return update(); }
     if (t.id === 'ageUnknown') { st.ageUnknown = t.checked; return update(); }
@@ -690,6 +766,7 @@
       render();
     }
   });
+  $('#placeAdd').addEventListener('input', (e) => addTyped(e.target));
   let qTimer;
   $('#q').addEventListener('input', (e) => {
     st.q = e.target.value.trim();
@@ -701,6 +778,7 @@
     if (!data.length) return;
     const gus = new Set(data.map((p) => p.gu));
     st.gu = new Set([...st.gu].filter((g) => gus.has(g)));
+    if (!myPlaces.size) st.quick.delete('mine');
     st.kind = new Set([...st.kind].filter((k) => KIND_ORDER.includes(k)));
     st.io = new Set([...st.io].filter((v) => v === '실내' || v === '야외'));
     st.with = new Set([...st.with].filter((v) => v === 'family'));
@@ -746,6 +824,7 @@
       };
     });
     const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    setPlaceKeys(next);
     const byGu = Object.create(null), centers = Object.create(null);
     for (const p of next) if (p.lat && p.lng && p.gu !== '기타') (byGu[p.gu] ||= []).push(p);
     for (const [g, ps] of Object.entries(byGu)) centers[g] = { lat: med(ps.map((p) => p.lat)), lng: med(ps.map((p) => p.lng)) };

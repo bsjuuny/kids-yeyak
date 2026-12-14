@@ -12,7 +12,7 @@
 <meta property="og:url" content="https://bsjuuny2026.mycafe24.com/kids-yeyak/">
 <meta property="og:locale" content="ko_KR">
 <meta name="theme-color" content="#176b52">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 <header class="top">
@@ -55,6 +55,10 @@
     <section class="fgroup">
       <h2>지역 <button id="guAll" class="link small" type="button"></button></h2>
       <div class="chips" id="f-gu"></div>
+      <label class="date-pick">내 지점 추가 <input type="search" id="placeAdd" list="placeList" placeholder="지점·장소 이름" autocomplete="off"></label>
+      <datalist id="placeList"></datalist>
+      <div class="chips" id="myPlaces"></div>
+      <p class="hint">지점을 저장하면 빠른 조건의 "내 지점만"으로 모아 볼 수 있어요. 이 기기에만 저장돼요.</p>
     </section>
 
     <section class="fgroup">
@@ -139,6 +143,6 @@
     </footer>
   </section>
 </main>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
